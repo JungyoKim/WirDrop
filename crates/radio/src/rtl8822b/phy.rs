@@ -557,10 +557,12 @@ impl Rtl8822b {
         self.set_channel_rfe(ch, paths, paths)
     }
 
-    /// 모든 경로의 모든 속도에 같은 송신 출력 지수 (TXAGC, 0-63).
-    pub fn set_tx_power(&self, index: u8) -> io::Result<()> {
-        let v = u32::from_le_bytes([index & 0x3f; 4]);
+    /// 모든 속도에 같은 송신 출력 지수 (TXAGC, 0-63): 155에서 index이고, 중심 채널 center에서는 경로마다
+    /// 공장 보정만큼 옮긴 값.
+    pub fn set_tx_power(&self, index: u8, center: u8) -> io::Result<()> {
         for path in 0..self.rf_paths {
+            let index = (index as i8 + self.efuse.tx_power_shift(path, center)).clamp(0, 0x3f) as u8;
+            let v = u32::from_le_bytes([index; 4]);
             let base = [0x1d00u32, 0x1d80][path];
             // 속도 0x00-0x53 (CCK, OFDM, HT MCS0-15, VHT 1SS/2SS), 레지스터마다 넷.
             for rate in (0..0x54u32).step_by(4) {

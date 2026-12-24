@@ -20,7 +20,8 @@ pub struct LinkConfig {
     /// 우리 AWDL 주소: 유니캐스트, 로컬 관리 주소, 실행이 바뀌어도 유지
     /// ([crate::identity::State::awdl_mac] 참고).
     pub mac: [u8; 6],
-    /// AWDL 채널. 149는 Apple 기기들이 쓰는 5 GHz 소셜 채널입니다.
+    /// AWDL 채널: Apple 기기들이 쓰는 5 GHz 소셜 채널, 나라에 따라 149나 44
+    /// ([crate::home_channel]).
     pub channel: u8,
     /// WinUSB에 묶인 Realtek USB 어댑터를 맡는 usbfwd 자식 프로세스.
     pub usbfwd: UsbfwdOptions,

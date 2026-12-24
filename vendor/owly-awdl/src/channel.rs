@@ -230,10 +230,10 @@ impl Sequence {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn seq(channels: [u8; SLOTS]) -> Sequence {
+    pub(crate) fn seq(channels: [u8; SLOTS]) -> Sequence {
         let mut s = Sequence::empty(Encoding::OpClass);
         for (slot, c) in s.slots.iter_mut().zip(channels) {
             if c != 0 {

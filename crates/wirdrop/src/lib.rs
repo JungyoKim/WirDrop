@@ -44,7 +44,7 @@ pub mod rights;
 pub mod usbfwd;
 
 pub use airdrop::{Discovered, Discovery, Profile, Receiving, Seat, SendHandle, Target};
-pub use config::{Tuning, VhtMaxMpdu};
+pub use config::{Tuning, VhtMaxMpdu, home_channel, other_channel};
 pub use firewall::FirewallRules;
 pub use identity::{Account, Identity, State, default_apple_id_dir};
 pub use link::{Interface, Link, LinkConfig};

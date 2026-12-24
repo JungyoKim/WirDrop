@@ -33,6 +33,34 @@ const BROWSE_FOR: Duration = Duration::from_secs(90);
 /// 초씩 AWDL을 켜므로 더 짧으면 깜빡이고, mDNS 기록만으로는 떠난 뒤 2분 동안 목록에 남습니다.
 const QUIET_FOR: Duration = Duration::from_secs(30);
 
+/// 찾는 동안 이만큼 아무 기기도 안 들리면 다른 AWDL 채널(149와 44)도 들어 봅니다: iPhone이 쓰는 채널은
+/// 나라마다 다른데, Windows의 지역 설정이 지금 있는 나라와 다를 수 있습니다. 전에 기기가 들렸던
+/// 채널에서는 찾기([BROWSE_FOR])가 끝날 무렵까지 기다립니다: 거의 언제나 폰이 자고 있을 뿐이고, 옮기면
+/// 깨어나도 못 듣습니다.
+const LISTEN_FOR: Duration = Duration::from_secs(15);
+const LISTEN_KNOWN_FOR: Duration = Duration::from_secs(75);
+
+/// 링크를 다시 시작해 옮겨 갈 AWDL 채널, 그대로 있으면 None. usual은 보통 듣는 채널, known은 이 지역에서
+/// 기기가 들렸던 채널, quiet은 찾는(looking) 동안 이 채널에서 아무 기기도 안 들린 시간입니다.
+fn next_channel(channel: u8, usual: u8, known: Option<u8>, looking: bool, quiet: Duration) -> Option<u8> {
+    let here = known == Some(channel);
+    if looking {
+        let patience = if here { LISTEN_KNOWN_FOR } else { LISTEN_FOR };
+        (quiet > patience).then(|| wirdrop::other_channel(channel))
+    } else {
+        (channel != usual && !here).then_some(usual)
+    }
+}
+
+/// 채널을 옮겨 링크를 다시 시작해도 이어지는, 받는 기기 찾기.
+#[derive(Default)]
+struct Search {
+    /// 찾기가 끝나는 때.
+    until: Option<Instant>,
+    /// 다음 세션이 들어 볼 채널.
+    try_channel: Option<u8>,
+}
+
 /// 받기 요청들: 답을 기다리는 것과, 수락해서 받고 있는 것 (수락한 때부터 속도를 잽니다).
 #[derive(Default)]
 struct Inbox {
@@ -96,8 +124,9 @@ async fn run() -> io::Result<()> {
     };
     // 받는 쪽 포트들의 방화벽 규칙. 링크가 바뀌어도 이어서 씁니다.
     let mut firewall: Option<(Vec<u16>, FirewallRules)> = None;
+    let mut search = Search::default();
     loop {
-        match session(&mut pipe, &mut cfg, &mut firewall).await {
+        match session(&mut pipe, &mut cfg, &mut firewall, &mut search).await {
             Ok(End::Shutdown) => return Ok(()),
             Ok(End::Restart) => {}
             Err(e) => {
@@ -231,7 +260,7 @@ struct Receivers {
 /// 링크 한 번의 실행: 실패하거나, 트레이가 다시 시작하라고 하거나, 파이프가 닫힐 때까지.
 /// firewall에는 받는 쪽 포트의 규칙이 있습니다. 처음에 (어댑터가 올라오는 동안) 만들고 다음
 /// 실행에도 씁니다.
-async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<(Vec<u16>, FirewallRules)>) -> io::Result<End> {
+async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<(Vec<u16>, FirewallRules)>, search: &mut Search) -> io::Result<End> {
     tracing::info!("starting the link: {cfg:?}");
     status(pipe, Phase::Starting, "turning on the USB adapter").await?;
     let usbfwd = crate::paths::beside("usbfwd.exe");
@@ -251,6 +280,17 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
     if let Some(country) = &cfg.country {
         link_cfg.usbfwd.env.push(("USBFWD_COUNTRY".into(), country.clone()));
     }
+    let country = cfg.country.clone().unwrap_or_else(|| "--".into());
+    // 여기서 기기가 들렸던 채널, 없으면 이 나라의 채널에서 시작합니다. 찾다가 옮겨 온 것이면 그 채널.
+    let mut known = state.awdl_channel(&country);
+    let usual = known.unwrap_or_else(|| wirdrop::home_channel(&country));
+    let channel = search.try_channel.take().unwrap_or(usual);
+    link_cfg.channel = channel;
+    if channel == 44 {
+        // 149에서 써 온 알림("KR")은 그대로 두고, 44에서는 그 채널을 쓰는 나라를 알립니다.
+        link_cfg.tuning.country = country.as_bytes().try_into().ok().filter(|c| c != b"--").unwrap_or(*b"X0");
+    }
+    tracing::info!("AWDL channel {channel} (country {country}, heard here before: {known:?})");
     // BE6500UA(RTL8912AU)는 Wi-Fi 6(HE)을 받으므로 iPhone에 알립니다 (usbfwd도 이것을 먼저 고릅니다).
     // 보내는 패킷은 usbfwd가 순서대로 7935바이트까지 A-MSDU로 묶으므로 owly는 묶지 않습니다: owly가 둘씩
     // 묶은 프레임은 usbfwd가 더 합치지 못합니다.
@@ -285,6 +325,7 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
             m = pipe.recv() => match m? {
                 None | Some(Msg::Shutdown) => return Ok(End::Shutdown),
                 Some(Msg::Config { cfg: c }) => *cfg = c,
+                Some(Msg::Discover { secs }) => search.until = search.until.max(Some(Instant::now() + Duration::from_secs(secs))),
                 Some(_) => {}
             },
         }
@@ -314,14 +355,17 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
     let mut inbox = Inbox::default();
     // 처음부터 듣습니다: AirDrop이 켜진 폰(최근에 깨웠거나 보내는 중)은 탐색기 메뉴를 여는 순간
     // 목록에 있습니다.
-    let mut discovery: Option<Discovery> = match start_discovery(&link, &members, false).await {
+    let searching = search.until.take().filter(|until| *until > Instant::now());
+    let mut discovery: Option<Discovery> = match start_discovery(&link, &members, searching.is_some()).await {
         Ok(d) => Some(d),
         Err(e) => {
             tracing::warn!("not listening for receivers until asked: {e}");
             None
         }
     };
-    let mut browse_until = Instant::now();
+    let mut browse_until = searching.unwrap_or_else(Instant::now);
+    // 이 채널에서 찾기 시작한 때나, 그 뒤에 이 채널에서 만나는 기기가 마지막으로 들린 때.
+    let mut quiet_since = Instant::now();
     let targets: Targets = Arc::default();
     let mut pending: Vec<Pending> = Vec::new();
     let mut running: HashMap<u64, tokio::task::AbortHandle> = HashMap::new();
@@ -373,11 +417,19 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
                         None => tracing::info!("answer for {id}, which is gone"),
                     },
                     Msg::Discover { secs } => {
-                        browse_until = browse_until.max(Instant::now() + Duration::from_secs(secs));
+                        let now = Instant::now();
+                        if browse_until <= now {
+                            quiet_since = now;
+                        }
+                        browse_until = browse_until.max(now + Duration::from_secs(secs));
                         wake(&mut discovery, &link, &members).await?;
                     }
                     Msg::Send { job, target, files } => {
-                        browse_until = browse_until.max(Instant::now() + BROWSE_FOR);
+                        let now = Instant::now();
+                        if browse_until <= now {
+                            quiet_since = now;
+                        }
+                        browse_until = browse_until.max(now + BROWSE_FOR);
                         wake(&mut discovery, &link, &members).await?;
                         let p = Pending { job, target, files, deadline: Instant::now() + FIND_FOR };
                         match find(&targets, &p.target) {
@@ -452,6 +504,13 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
                 if changed.is_ok() {
                     let now = Instant::now();
                     let present: Vec<MacAddr> = peers.borrow().iter().map(|p| p.mac).collect();
+                    if known != Some(channel) && peers.borrow().iter().any(|p| p.social == Some(channel)) {
+                        tracing::info!("devices meet on channel {channel} here: starting on it from now on");
+                        known = Some(channel);
+                        if let Err(e) = state.set_awdl_channel(&country, channel) {
+                            tracing::warn!("can't remember the channel: {e}");
+                        }
+                    }
                     pipe.send(&Msg::Peers { count: present.len() }).await?;
                     for mac in &present {
                         heard.insert(*mac, now);
@@ -473,7 +532,23 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
                 if let Some(why) = link.check() {
                     return Err(io::Error::other(why));
                 }
-                if restart_due && running.is_empty() && pending.is_empty() && inbox.taking.is_empty() {
+                let idle = running.is_empty() && pending.is_empty() && inbox.taking.is_empty();
+                if restart_due && idle {
+                    return Ok(End::Restart);
+                }
+                if peers.borrow().iter().any(|p| p.social == Some(channel)) {
+                    quiet_since = Instant::now();
+                }
+                let looking = Instant::now() < browse_until;
+                if idle
+                    && inbox.asked.is_empty()
+                    && let Some(to) = next_channel(channel, usual, known, looking, quiet_since.elapsed())
+                {
+                    tracing::info!("nobody heard on channel {channel} for {}s: on to {to}", quiet_since.elapsed().as_secs());
+                    *search = Search {
+                        until: Some(browse_until),
+                        try_channel: Some(to),
+                    };
                     return Ok(End::Restart);
                 }
                 if reopen_due && inbox.taking.is_empty() {
@@ -934,4 +1009,27 @@ fn save_icon(id: u64, bytes: &[u8]) -> Option<PathBuf> {
     let path = dir.join(format!("ask-{id}-{}.{ext}", std::process::id()));
     std::fs::write(&path, bytes).ok()?;
     Some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_other_channel_is_tried_only_while_looking() {
+        let secs = Duration::from_secs;
+        // 이 지역에서 아직 아무 기기도 못 들었습니다: 찾는 동안 두 채널을 번갈아 듣고, 끝나면 돌아옵니다.
+        assert_eq!(next_channel(149, 149, None, true, secs(14)), None);
+        assert_eq!(next_channel(149, 149, None, true, secs(16)), Some(44));
+        assert_eq!(next_channel(44, 149, None, true, secs(16)), Some(149));
+        assert_eq!(next_channel(44, 149, None, false, secs(1)), Some(149));
+        assert_eq!(next_channel(149, 149, None, false, secs(9999)), None);
+        // 기기가 들렸던 채널에서는 오래 기다리고, 다른 채널에서는 금방 돌아옵니다.
+        assert_eq!(next_channel(149, 149, Some(149), true, secs(74)), None);
+        assert_eq!(next_channel(149, 149, Some(149), true, secs(76)), Some(44));
+        assert_eq!(next_channel(44, 149, Some(149), true, secs(16)), Some(149));
+        assert_eq!(next_channel(44, 149, Some(149), false, secs(1)), Some(149));
+        // 옮겨 간 채널에서 기기가 들렸으면 찾기가 끝나도 거기 머뭅니다.
+        assert_eq!(next_channel(44, 149, Some(44), false, secs(9999)), None);
+    }
 }

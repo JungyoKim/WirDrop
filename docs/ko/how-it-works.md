@@ -11,7 +11,7 @@ Windows의 Wi-Fi 드라이버는 AWDL을 할 수 없어서 WirDrop은 자체 무
 
 ```mermaid
 flowchart LR
-    phone[iPhone] <-- "AWDL, 5 GHz 채널 149" --> nano["BE6500UA 또는 T3U Nano"]
+    phone[iPhone] <-- "AWDL, 5 GHz 채널 149나 44" --> nano["BE6500UA 또는 T3U Nano"]
     nano <-- "USB (WinUSB)" --> usbfwd["usbfwd (wirdrop-radio)<br/>RTL8912AU와 RTL8822BU 드라이버: 하드웨어 ACK와<br/>Block Ack, A-MPDU, 수신 재정렬, TCP ACK 조절"]
     usbfwd <-- "루프백 UDP" --> node["owly-awdl<br/>AWDL 노드"]
     node <-- "IPv6" --> awdl0["Wintun 어댑터 awdl0"]
@@ -67,6 +67,13 @@ PC를 같이 쓰는 사람마다 Apple ID를 하나씩 더할 수 있습니다. 
 같습니다. 어느 폰에서든 PC는 한 번만 보입니다. 주인의 폰에는 내 기기로, 다른 사람에게는 이름으로
 보입니다.
 
+## 채널
+
+Apple 기기들이 AirDrop으로 만나는 채널은 나라에 따라 149이거나 44입니다. 149가 막힌 곳(사우디아라비아,
+일본)과 약하게만 허용되는 곳(유럽 대부분)에서는 44를 씁니다. WirDrop은 Windows 설정의 국가 또는
+지역으로 하나를 고르고, 기기가 들린 채널을 기억합니다. 기기를 찾는 동안 아무도 들리지 않으면 다른
+채널도 잠시 들어 보므로, Windows의 지역이 실제 나라와 달라도 맞는 채널을 찾습니다.
+
 ## 속도
 
 1 m 거리의 iPhone 17 Pro와 BE6500UA로 1.26 GB 영상을 주고받았을 때입니다. 양방향 모두 Wi-Fi
@@ -98,7 +105,8 @@ Wi-Fi에 붙은 iPhone은 전송 중에도 일부 시간을 그 Wi-Fi의 채널�
 ## 알려진 한계
 
 - 랜카드 두 모델(BE6500UA, T3U Nano)과 5 GHz 채널 149를 쓰고, 전송 중에는 iPhone을 따라 153, 157,
-  161도 씁니다.
+  161도 씁니다. 채널 44를 쓰는 나라에서는 44와, 전송 중에 36, 40, 48을 씁니다. 이쪽은 아직 iPhone
+  없이만 확인했습니다.
 - 속도는 iPhone이 그 채널들에 머무는 시간에 달려 있고, 그 시간은 iPhone이 정합니다. Wi-Fi가 다른
-  채널인 iPhone과는 149에 있을 때만 주고받습니다.
+  채널인 iPhone과는 149(또는 44)에 있을 때만 주고받습니다.
 - 가끔 iPhone의 공유 시트를 다시 열어야 PC가 보입니다.

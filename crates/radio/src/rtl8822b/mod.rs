@@ -41,6 +41,21 @@ pub const QSEL_H2C: u8 = 19;
 const H2C_PKT_SIZE: usize = 32;
 const H2C_PKT_HDR_SIZE: u16 = 8;
 
+/// efuse의 송신 출력 표 (rtw_txpwr_idx): 0x10부터 경로마다 42바이트이고, 2.4 GHz 18바이트 뒤에 5 GHz
+/// bw40_base가 채널 묶음 순서로 있습니다 ([txpwr_group]).
+const TXPWR_5G_A: usize = 0x10 + 18;
+const TXPWR_PATH: usize = 42;
+
+/// 5 GHz 중심 채널의 송신 출력 묶음 (rtw_get_channel_group).
+fn txpwr_group(center: u8) -> Option<usize> {
+    match center {
+        36..=64 => Some((center as usize - 36) / 8),
+        100..=144 => Some(4 + (center as usize - 100) / 8),
+        149..=177 => Some(10 + (center as usize - 149) / 8),
+        _ => None,
+    }
+}
+
 /// 올리기에 필요한 efuse 내용 (논리 맵).
 #[derive(Debug, Clone, Default)]
 pub struct Efuse {
@@ -74,6 +89,20 @@ impl Efuse {
             usb_mode_switch: b(0x06) & 0x80 != 0,
             mac,
             map,
+        }
+    }
+
+    /// 공장에서 보정한 5 GHz 송신 출력 지수가 path에서 중심 채널 center와 155 사이에 얼마나 다른지. 우리가
+    /// 쓰는 고정 지수는 155(149의 80 MHz 묶음)에서 골랐으므로 다른 묶음에서는 이만큼 옮깁니다. 안 적혀
+    /// 있으면 0.
+    pub fn tx_power_shift(&self, path: usize, center: u8) -> i8 {
+        let base = |center| {
+            let at = TXPWR_5G_A + TXPWR_PATH * path + txpwr_group(center)?;
+            self.map.get(at).copied().filter(|&v| v < 0x40)
+        };
+        match (base(center), base(155)) {
+            (Some(here), Some(tuned)) => here as i8 - tuned as i8,
+            _ => 0,
         }
     }
 }
@@ -671,4 +700,35 @@ pub fn checksum(d: &mut [u8]) {
         c ^= u16::from_le_bytes([d[2 * i], d[2 * i + 1]]);
     }
     d[28..30].copy_from_slice(&c.to_le_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tx_power_follows_the_factory_calibration() {
+        // rtw_get_channel_group의 묶음들.
+        let groups = [
+            (36, 0),
+            (42, 0),
+            (44, 1),
+            (58, 2),
+            (64, 3),
+            (106, 4),
+            (138, 8),
+            (144, 9),
+            (155, 10),
+            (159, 11),
+        ];
+        for (center, group) in groups {
+            assert_eq!(txpwr_group(center), Some(group), "{center}");
+        }
+        let mut map = vec![0xffu8; 768];
+        // 경로 A의 42와 155, 경로 B의 155만.
+        (map[0x22], map[0x2c], map[0x56]) = (0x26, 0x2a, 0x2b);
+        let e = Efuse::parse(map);
+        assert_eq!((e.tx_power_shift(0, 42), e.tx_power_shift(0, 155), e.tx_power_shift(0, 6)), (-4, 0, 0));
+        assert_eq!(e.tx_power_shift(1, 42), 0);
+    }
 }

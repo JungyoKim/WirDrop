@@ -192,6 +192,18 @@ impl State {
         Ok(mac)
     }
 
+    /// 나라 country에서 Apple 기기들이 들린 AWDL 채널 (awdl-channel.txt: "KR 149"). 다른 나라에서 적은
+    /// 것이면 None.
+    pub fn awdl_channel(&self, country: &str) -> Option<u8> {
+        let text = std::fs::read_to_string(self.dir.join("awdl-channel.txt")).ok()?;
+        let (at, channel) = text.trim().split_once(' ')?;
+        channel.parse().ok().filter(|c| at == country && matches!(c, 44 | 149))
+    }
+
+    pub fn set_awdl_channel(&self, country: &str, channel: u8) -> io::Result<()> {
+        std::fs::write(self.dir.join("awdl-channel.txt"), format!("{country} {channel}"))
+    }
+
     /// mDNS 인스턴스 이름이자 AirDrop SenderID (service-id.txt): 16진수 12자리. 한 번 만듭니다.
     pub fn service_id(&self) -> io::Result<String> {
         self.service_id_in("service-id.txt")
@@ -239,6 +251,11 @@ mod tests {
         let other = state.service_id_for("2").unwrap();
         assert_ne!(other, state.service_id().unwrap());
         assert_eq!(state.service_id_for("2").unwrap(), other);
+        assert_eq!(state.awdl_channel("KR"), None);
+        state.set_awdl_channel("KR", 149).unwrap();
+        assert_eq!((state.awdl_channel("KR"), state.awdl_channel("SA")), (Some(149), None));
+        std::fs::write(dir.join("awdl-channel.txt"), "KR 36").unwrap();
+        assert_eq!(state.awdl_channel("KR"), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

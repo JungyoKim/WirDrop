@@ -131,6 +131,26 @@ pub fn awdl_config(mac: [u8; 6], name: &str, channel: u8, tuning: &Tuning) -> io
     Ok(c)
 }
 
+/// iPhone이 AirDrop에 149 대신 채널 44를 쓰는 나라들 (ISO 3166): 149-161이 막혔거나 25 mW까지만
+/// 허용되는 곳(Linux wireless-regdb, 2026년 12월)과, 허용돼도 44를 쓴다고 알려진 영국과 러시아.
+const CHANNEL_44: [&str; 3] = [
+    "AD AF AI AL AT AW AZ BA BE BG BL BT BY CH CY CZ DE DK DZ EE EG ES ET FI FO FR GB GE GF GI",
+    "GL GP GR HR HU IE IL IM IR IS IT JP KH LI LS LT LU LV MA MC MD ME MF MK MQ MR MT MW NL NO",
+    "PF PL PM PT RE RO RU SA SE SI SK SM SR TD TN TR UZ VA VC WF YT ZA ZW",
+];
+
+/// 나라 country(ISO 3166 두 글자)에서 먼저 들을 AWDL 채널. 틀려도 엔진이 찾는 동안 [other_channel]도
+/// 들어 봅니다.
+pub fn home_channel(country: &str) -> u8 {
+    let listed = CHANNEL_44.iter().flat_map(|row| row.split(' ')).any(|c| c == country);
+    if listed { 44 } else { 149 }
+}
+
+/// 두 5 GHz 소셜 채널 가운데 channel이 아닌 것.
+pub fn other_channel(channel: u8) -> u8 {
+    if channel == 149 { 44 } else { 149 }
+}
+
 /// 5 GHz channel이 든 80 MHz 묶음의 다른 주 채널들 (149면 153, 157, 161). 묶음은 36과 149에서
 /// 16씩 시작하고, 묶음이 없는 채널(165 등)과 2.4 GHz는 빈 목록.
 pub fn same_80mhz(channel: u8) -> Vec<Channel> {
@@ -158,6 +178,17 @@ mod tests {
         assert_eq!(c.vht_caps.unwrap()[0], 0x31);
         assert_eq!(c.country, *b"KR");
         assert!(awdl_config([3, 0, 0, 0, 0, 1], "PC", 149, &Tuning::default()).is_err());
+    }
+
+    #[test]
+    fn the_channel_for_each_country() {
+        for country in ["SA", "JP", "DE", "GB", "TR", "AD", "ZW"] {
+            assert_eq!(home_channel(country), 44, "{country}");
+        }
+        for country in ["KR", "US", "CN", "AU", "", "--"] {
+            assert_eq!(home_channel(country), 149, "{country}");
+        }
+        assert_eq!((other_channel(149), other_channel(44)), (44, 149));
     }
 
     #[test]

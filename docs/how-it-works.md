@@ -12,7 +12,7 @@ AWDL, so WirDrop brings its own radio.
 
 ```mermaid
 flowchart LR
-    phone[iPhone] <-- "AWDL, 5 GHz channel 149" --> nano["BE6500UA or T3U Nano"]
+    phone[iPhone] <-- "AWDL, 5 GHz channel 149 or 44" --> nano["BE6500UA or T3U Nano"]
     nano <-- "USB (WinUSB)" --> usbfwd["usbfwd (wirdrop-radio)<br/>RTL8912AU and RTL8822BU driver: ACK and Block Ack<br/>in hardware, A-MPDU, RX reordering, TCP ACK pacing"]
     usbfwd <-- "loopback UDP" --> node["owly-awdl<br/>AWDL node"]
     node <-- "IPv6" --> awdl0["Wintun adapter awdl0"]
@@ -70,6 +70,14 @@ sign-in also keeps the device ID it was made with.
 Several people sharing the PC can each add an Apple ID, as each user on a Mac has one. Every phone
 lists the PC once: as one of its own devices for its owner, by name for everyone else.
 
+## Channel
+
+Apple devices meet for AirDrop on channel 149 in some countries and on 44 in others: 44 where 149
+isn't allowed (Saudi Arabia, Japan) or only at low power (most of Europe). WirDrop picks one by the
+country or region in Windows settings, and remembers the one devices were heard on. If nobody is
+heard there while you look for a device, it listens on the other for a while, so a PC set to
+another country finds the right one as well.
+
 ## Speed
 
 A 1.26 GB video between the PC and an iPhone 17 Pro a metre away, with the BE6500UA. Both ways
@@ -102,7 +110,8 @@ iPhone 17 Pro on a network on 153 and the T3U Nano, a 1.26 GB video reached the 
 ## Known limits
 
 - Two adapter models (BE6500UA and T3U Nano), on 5 GHz channel 149, and on 153, 157 or 161 with
-  an iPhone during a transfer.
+  an iPhone during a transfer. In countries on channel 44, on that, and on 36, 40 or 48. That has
+  been tried only without an iPhone so far.
 - Speed depends on how long the iPhone stays on those channels, which the iPhone decides. An
-  iPhone on a Wi-Fi network on any other channel is reached only while it's on 149.
+  iPhone on a Wi-Fi network on any other channel is reached only while it's on 149 (or 44).
 - Sometimes the iPhone's share sheet needs reopening before the PC appears.

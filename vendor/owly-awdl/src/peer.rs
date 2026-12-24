@@ -50,6 +50,8 @@ pub struct PeerInfo {
     pub name: String,
     pub devclass: u8,
     pub rssi: Option<i8>,
+    /// See [Peer::social].
+    pub social: Option<u8>,
 }
 
 impl Peer {
@@ -81,7 +83,15 @@ impl Peer {
             name: self.name.clone(),
             devclass: self.devclass,
             rssi: self.rssi,
+            social: self.social(),
         }
+    }
+
+    /// The 5 GHz social channel it meets others on, 149 or 44 by its country's rules, as its
+    /// sequence shows. With both in it, 44 is taken for its Wi-Fi network's channel.
+    pub fn social(&self) -> Option<u8> {
+        let sequence = self.sequence?;
+        [149, 44].into_iter().find(|&c| sequence.count(c) > 0)
     }
 
     /// Takes in what one of its action frames said, except its sync
@@ -123,5 +133,28 @@ impl Peer {
         let was = self.valid;
         self.valid = self.mif && self.version != 0 && self.devclass != 0;
         self.valid && !was
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::channel::{Channel, SLOTS, tests::seq};
+
+    #[test]
+    fn the_social_channel_isnt_the_wifi_networks() {
+        let social = |slots: [u8; SLOTS]| {
+            let mut peer = Peer::new(MacAddr([2, 0, 0, 0, 0, 1]), Time(0));
+            peer.sequence = Some(seq(slots));
+            peer.social()
+        };
+        // An iPhone with nothing to send; on a Wi-Fi network on 44; one where 149 isn't allowed;
+        // and one on 6 alone.
+        assert_eq!(social([149, 149, 149, 0, 0, 0, 0, 0, 6, 149, 149, 0, 0, 0, 0, 0]), Some(149));
+        assert_eq!(social([44, 44, 149, 0, 0, 0, 0, 44, 6, 44, 149, 44, 0, 0, 0, 44]), Some(149));
+        assert_eq!(social([44, 44, 44, 0, 0, 0, 0, 0, 6, 44, 44, 0, 0, 0, 0, 0]), Some(44));
+        assert_eq!(social([6, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]), None);
+        assert_eq!(Peer::new(MacAddr([2, 0, 0, 0, 0, 1]), Time(0)).social(), None);
+        assert_eq!(social(Sequence::fixed(Channel(44)).channels()), Some(44));
     }
 }

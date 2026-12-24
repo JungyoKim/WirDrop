@@ -380,7 +380,7 @@ impl Radio {
         let ch = Channel::new(cfg.channel, cfg.bw_mhz);
         c.set_channel(ch)?;
         if let Some(p) = cfg.tx_power {
-            c.set_tx_power(p)?;
+            c.set_tx_power(p, ch.center)?;
         }
         c.iqk()?;
         if let Some(igi) = cfg.igi {
