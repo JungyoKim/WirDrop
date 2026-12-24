@@ -108,41 +108,6 @@ impl Media {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Media, PORT, pick_ports};
-
-    fn json(media: Media) -> serde_json::Value {
-        serde_json::from_slice(&media.capabilities()).expect("valid JSON")
-    }
-
-    #[test]
-    fn ports_skip_what_windows_reserved() {
-        assert_eq!(pick_ports(2, |_| true), [PORT, PORT + 1]);
-        // 8700-8799가 예약된 PC.
-        assert_eq!(pick_ports(2, |p| !(8700..8800).contains(&p)), [8871, 8872]);
-        // 가운데 하나만 막힌 PC.
-        assert_eq!(pick_ports(2, |p| p != PORT), [PORT + 1, PORT + 2]);
-        assert_eq!(pick_ports(2, |_| false), [PORT, PORT + 1]);
-        assert!(pick_ports(0, |_| true).is_empty());
-    }
-
-    #[test]
-    fn capabilities_say_only_what_windows_opens() {
-        assert_eq!(json(Media::default()), serde_json::json!({"Version": 3}));
-        let all = json(Media { hevc: true, heif: true });
-        assert_eq!(all["Codecs"]["hvc1"]["Profiles"]["VTSupportedProfiles"], serde_json::json!([1, 2]));
-        assert_eq!(all["Codecs"]["hvc1"]["Profiles"]["VTPerProfileSupport"]["2"]["VTMaxDecodeLevel"], 186);
-        assert_eq!(
-            all["Codecs"]["CodecSupport"]["VTCodecSupportDict"]["hvc1"]["VTIsHDRAllowedOnDevice"],
-            true
-        );
-        assert_eq!(all["ContainerFormats"]["public.heif-standard"]["HeifSubtypes"][0], "public.heic");
-        let video = json(Media { hevc: true, heif: false });
-        assert!(video.get("ContainerFormats").is_none() && video.get("Codecs").is_some());
-    }
-}
-
 /// 돌고 있는 받는 쪽. 버리면 받기를 멈추고 mDNS 기록을 거둡니다.
 pub struct Receiving {
     task: JoinHandle<()>,
@@ -847,4 +812,39 @@ async fn knock(
         }
     });
     (mac, target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Media, PORT, pick_ports};
+
+    fn json(media: Media) -> serde_json::Value {
+        serde_json::from_slice(&media.capabilities()).expect("valid JSON")
+    }
+
+    #[test]
+    fn ports_skip_what_windows_reserved() {
+        assert_eq!(pick_ports(2, |_| true), [PORT, PORT + 1]);
+        // 8700-8799가 예약된 PC.
+        assert_eq!(pick_ports(2, |p| !(8700..8800).contains(&p)), [8871, 8872]);
+        // 가운데 하나만 막힌 PC.
+        assert_eq!(pick_ports(2, |p| p != PORT), [PORT + 1, PORT + 2]);
+        assert_eq!(pick_ports(2, |_| false), [PORT, PORT + 1]);
+        assert!(pick_ports(0, |_| true).is_empty());
+    }
+
+    #[test]
+    fn capabilities_say_only_what_windows_opens() {
+        assert_eq!(json(Media::default()), serde_json::json!({"Version": 3}));
+        let all = json(Media { hevc: true, heif: true });
+        assert_eq!(all["Codecs"]["hvc1"]["Profiles"]["VTSupportedProfiles"], serde_json::json!([1, 2]));
+        assert_eq!(all["Codecs"]["hvc1"]["Profiles"]["VTPerProfileSupport"]["2"]["VTMaxDecodeLevel"], 186);
+        assert_eq!(
+            all["Codecs"]["CodecSupport"]["VTCodecSupportDict"]["hvc1"]["VTIsHDRAllowedOnDevice"],
+            true
+        );
+        assert_eq!(all["ContainerFormats"]["public.heif-standard"]["HeifSubtypes"][0], "public.heic");
+        let video = json(Media { hevc: true, heif: false });
+        assert!(video.get("ContainerFormats").is_none() && video.get("Codecs").is_some());
+    }
 }

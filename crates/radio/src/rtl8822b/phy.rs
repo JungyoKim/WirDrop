@@ -86,26 +86,6 @@ fn is_2g(ch: u8) -> bool {
     ch <= 14
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn channel_blocks() {
-        // 80 MHz 블록 149-161 (중심 155): 가장 낮은 것부터 매긴 rtw88의 서브채널 번호.
-        let sc: Vec<(u8, u8)> = [149, 153, 157, 161]
-            .iter()
-            .map(|&p| (Channel::new(p, 80).center, Channel::new(p, 80).sc))
-            .collect();
-        assert_eq!(sc, [(155, 4), (155, 2), (155, 1), (155, 3)]);
-        let c = Channel::new(36, 40);
-        assert_eq!((c.center, c.sc, c.bw), (38, 2, Bw::B40));
-        let c = Channel::new(40, 40);
-        assert_eq!((c.center, c.sc), (38, 1));
-        let c = Channel::new(6, 80);
-        assert_eq!((c.center, c.bw), (6, Bw::B20));
-    }
-}
 fn band_5g_1(ch: u8) -> bool {
     (36..=48).contains(&ch)
 }
@@ -714,5 +694,26 @@ impl Rtl8822b {
         }
         r.w16(REG_TX_CSI_RPT_PARAM_BW20, csi as u16)?;
         r.w8(REG_SND_PTCL_CTRL + 3, RTW_NDP_RX_STANDBY_TIME as u8)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn channel_blocks() {
+        // 80 MHz 블록 149-161 (중심 155): 가장 낮은 것부터 매긴 rtw88의 서브채널 번호.
+        let sc: Vec<(u8, u8)> = [149, 153, 157, 161]
+            .iter()
+            .map(|&p| (Channel::new(p, 80).center, Channel::new(p, 80).sc))
+            .collect();
+        assert_eq!(sc, [(155, 4), (155, 2), (155, 1), (155, 3)]);
+        let c = Channel::new(36, 40);
+        assert_eq!((c.center, c.sc, c.bw), (38, 2, Bw::B40));
+        let c = Channel::new(40, 40);
+        assert_eq!((c.center, c.sc), (38, 1));
+        let c = Channel::new(6, 80);
+        assert_eq!((c.center, c.bw), (6, Bw::B20));
     }
 }
