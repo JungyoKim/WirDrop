@@ -4,6 +4,7 @@
 //!
 //! 속도 점검은 따로 돌립니다 (scripts/check-transfer.ps1):
 //! cargo test -p wirdrop --release --test loopback -- --ignored --nocapture
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{Ipv6Addr, SocketAddrV6};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -116,9 +117,9 @@ async fn transfer(scratch: &Scratch, payload: Payload, accept: bool) -> Run {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(120), run)
+    tokio::time::timeout(Duration::from_secs(600), run)
         .await
-        .expect("the transfer took over two minutes")
+        .expect("the transfer took over ten minutes")
 }
 
 /// 받은 것들 가운데 이름이 name인 것.
@@ -174,5 +175,51 @@ async fn loopback_throughput() {
     );
     if let Some(min) = std::env::var("WIRDROP_MIN_MBPS").ok().and_then(|v| v.parse::<f64>().ok()) {
         assert!(mbps >= min, "loopback {mbps:.1} MB/s is under the floor of {min} MB/s");
+    }
+}
+
+/// 두 파일의 내용이 같은지 (메모리에 다 올리지 않고).
+fn same(a: &Path, b: &Path) -> bool {
+    let (mut a, mut b) = (std::fs::File::open(a).unwrap(), std::fs::File::open(b).unwrap());
+    let (mut x, mut y) = (vec![0; 8 << 20], vec![0; 8 << 20]);
+    loop {
+        let n = a.read(&mut x).unwrap();
+        if n == 0 {
+            return b.read(&mut y).unwrap() == 0;
+        }
+        if b.read_exact(&mut y[..n]).is_err() || x[..n] != y[..n] {
+            return false;
+        }
+    }
+}
+
+/// 8 GiB부터는 CPIO에 담을 수 없어 Apple 기기처럼 ZIP으로 갑니다. 거의 0인 파일을 만들어 보내고,
+/// WIRDROP_BIG_FILE이 있으면 그 파일로 합니다. 디스크를 많이 쓰므로 TMP를 넉넉한 드라이브로 두세요.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "디스크 17 GB: --release로 직접 돌립니다"]
+async fn a_file_over_8_gib_arrives_whole() {
+    let s = Scratch::new("big");
+    let big = std::env::var_os("WIRDROP_BIG_FILE").map(PathBuf::from).unwrap_or_else(|| {
+        let path = s.write("out/큰 백업.bin", &noise(3 << 20, 13));
+        let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        for at in [4u64 << 30, (8 << 30) + 12_345] {
+            f.seek(SeekFrom::Start(at)).unwrap();
+            f.write_all(&noise(3 << 20, at)).unwrap();
+        }
+        path
+    });
+    let memo = s.write("out/메모.txt", "함께 가는 작은 파일".as_bytes());
+    let size = std::fs::metadata(&big).unwrap().len();
+    let run = transfer(&s, Payload::Files(vec![big.clone(), memo.clone()]), true).await;
+    assert_eq!(run.outcome, Outcome::Delivered);
+    println!(
+        "LOOPBACK {:.1} MB in {:.1} s ({:.0} MB/s)",
+        size as f64 / 1e6,
+        run.secs,
+        size as f64 / 1e6 / run.secs
+    );
+    let got = run.received.expect("nothing was received");
+    for sent in [&big, &memo] {
+        assert!(same(sent, find(&got, sent.file_name().unwrap().to_str().unwrap())), "{}", sent.display());
     }
 }

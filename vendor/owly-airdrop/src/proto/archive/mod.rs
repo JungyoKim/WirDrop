@@ -1,10 +1,11 @@
 //! Layers 6 and 7: `/Upload` bodies. A compressed (gzip or DVZip) CPIO
-//! archive, unpacked as it streams in, and the extraction rules applied to
-//! each entry.
+//! archive, or a ZIP one, unpacked as it streams in, and the extraction rules
+//! applied to each entry.
 
 pub mod compress;
 pub mod cpio;
 pub mod extract;
+pub mod zip;
 
 use std::fmt;
 
@@ -18,6 +19,7 @@ const BLOCK: usize = 64 << 10;
 pub enum Error {
     Compress(compress::Error),
     Cpio(cpio::Error),
+    Zip(zip::Error),
     Extract(extract::Error),
     /// The body ended before the archive's trailer.
     Truncated,
@@ -29,9 +31,10 @@ impl fmt::Display for Error {
         match self {
             Error::Compress(e) => e.fmt(f),
             Error::Cpio(e) => e.fmt(f),
+            Error::Zip(e) => e.fmt(f),
             Error::Extract(e) => e.fmt(f),
             Error::Truncated => f.write_str("archive truncated"),
-            Error::TrailingData => f.write_str("non-padding data after CPIO trailer"),
+            Error::TrailingData => f.write_str("non-padding data after the archive's end"),
         }
     }
 }
@@ -47,6 +50,12 @@ impl From<compress::Error> for Error {
 impl From<cpio::Error> for Error {
     fn from(e: cpio::Error) -> Self {
         Error::Cpio(e)
+    }
+}
+
+impl From<zip::Error> for Error {
+    fn from(e: zip::Error) -> Self {
+        Error::Zip(e)
     }
 }
 
@@ -72,8 +81,7 @@ pub enum Unpacked {
 /// time.
 #[derive(Debug)]
 pub struct Unpacker {
-    decoder: Decoder,
-    cpio: cpio::Reader,
+    reader: Reader,
     rules: Rules,
     block: Vec<u8>,
     block_len: usize,
@@ -85,6 +93,14 @@ pub struct Unpacker {
     max_decoded: u64,
 }
 
+#[derive(Debug)]
+enum Reader {
+    /// The CPIO archive is read from the block its decoder fills.
+    Cpio(Decoder, cpio::Reader),
+    /// Files are inflated into the block.
+    Zip(zip::Reader),
+}
+
 impl Unpacker {
     pub fn new(
         kind: Compressor,
@@ -94,9 +110,14 @@ impl Unpacker {
     ) -> Self {
         // Headers and names add at most this much to the file data.
         let overhead = limits.max_entries as u64 * (110 + cpio::MAX_NAME as u64 + 8);
+        let reader = match kind {
+            Compressor::Gzip | Compressor::DvZip => {
+                Reader::Cpio(Decoder::new(kind, max_dvzip_chunk), cpio::Reader::new())
+            }
+            Compressor::Zip => Reader::Zip(zip::Reader::new()),
+        };
         Unpacker {
-            decoder: Decoder::new(kind, max_dvzip_chunk),
-            cpio: cpio::Reader::new(),
+            reader,
             rules,
             block: vec![0; BLOCK],
             block_len: 0,
@@ -108,10 +129,13 @@ impl Unpacker {
     }
 
     pub fn is_complete(&self) -> bool {
-        self.cpio.is_done()
-            && self.decoder.at_boundary()
-            && self.block_pos == self.block_len
-            && self.rules.finish().is_ok()
+        let done = match &self.reader {
+            Reader::Cpio(decoder, cpio) => {
+                cpio.is_done() && decoder.at_boundary() && self.block_pos == self.block_len
+            }
+            Reader::Zip(zip) => zip.is_done(),
+        };
+        done && self.rules.finish().is_ok()
     }
 
     /// Takes compressed bytes from the start of `input`. Returns how many it
@@ -119,61 +143,86 @@ impl Unpacker {
     pub fn next(&mut self, input: &[u8]) -> Result<(usize, Option<Unpacked>), Error> {
         let mut consumed = 0;
         loop {
-            if self.cpio.is_done() {
-                if self.block[self.block_pos..self.block_len]
-                    .iter()
-                    .any(|&b| b != 0)
-                {
-                    return Err(Error::TrailingData);
-                }
-                self.block_pos = self.block_len;
-                if self.decoder.at_boundary() && consumed == input.len() {
-                    self.rules.finish()?;
-                    return Ok((consumed, Some(Unpacked::Complete)));
-                }
-            }
-            if self.block_pos < self.block_len {
-                let (n, event) = self
-                    .cpio
-                    .feed(&self.block[self.block_pos..self.block_len])?;
-                self.block_pos += n;
-                let step = match event {
-                    None => None,
-                    Some(cpio::Event::Entry(entry)) => match self.rules.check(&entry)? {
-                        Item::Root => None,
-                        Item::Dir(path) => Some(Unpacked::Dir(path)),
-                        Item::File(path) => {
-                            self.writing = Some(true);
-                            Some(Unpacked::File(path))
+            let event = match &mut self.reader {
+                Reader::Cpio(decoder, cpio) => {
+                    if cpio.is_done() {
+                        if self.block[self.block_pos..self.block_len]
+                            .iter()
+                            .any(|&b| b != 0)
+                        {
+                            return Err(Error::TrailingData);
                         }
-                        Item::Skip => {
-                            self.writing = Some(false);
-                            None
+                        self.block_pos = self.block_len;
+                        if decoder.at_boundary() && consumed == input.len() {
+                            self.rules.finish()?;
+                            return Ok((consumed, Some(Unpacked::Complete)));
                         }
-                    },
-                    Some(cpio::Event::Data(data)) => {
-                        (self.writing == Some(true)).then(|| Unpacked::Data(data.to_vec()))
                     }
-                    Some(cpio::Event::EntryEnd) => {
-                        (self.writing.take() == Some(true)).then_some(Unpacked::EndFile)
+                    if self.block_pos < self.block_len {
+                        let (n, event) = cpio.feed(&self.block[self.block_pos..self.block_len])?;
+                        self.block_pos += n;
+                        event
+                    } else {
+                        let p = decoder.decode(&input[consumed..], &mut self.block)?;
+                        consumed += p.consumed;
+                        self.decoded += p.produced as u64;
+                        if self.decoded > self.max_decoded {
+                            return Err(extract::Error::TooLarge.into());
+                        }
+                        self.block_pos = 0;
+                        self.block_len = p.produced;
+                        if p.consumed == 0 && p.produced == 0 {
+                            return Ok((consumed, None));
+                        }
+                        continue;
                     }
-                    Some(cpio::Event::Trailer) => None,
-                };
-                if let Some(step) = step {
-                    return Ok((consumed, Some(step)));
                 }
-                continue;
-            }
-            let p = self.decoder.decode(&input[consumed..], &mut self.block)?;
-            consumed += p.consumed;
-            self.decoded += p.produced as u64;
-            if self.decoded > self.max_decoded {
-                return Err(extract::Error::TooLarge.into());
-            }
-            self.block_pos = 0;
-            self.block_len = p.produced;
-            if p.consumed == 0 && p.produced == 0 {
-                return Ok((consumed, None));
+                Reader::Zip(zip) => {
+                    if zip.is_done() {
+                        if consumed < input.len() {
+                            return Err(Error::TrailingData);
+                        }
+                        self.rules.finish()?;
+                        return Ok((consumed, Some(Unpacked::Complete)));
+                    }
+                    let (n, event) = zip.feed(&input[consumed..], &mut self.block)?;
+                    consumed += n;
+                    if let Some(cpio::Event::Data(data)) = &event {
+                        self.decoded += data.len() as u64;
+                        if self.decoded > self.max_decoded {
+                            return Err(extract::Error::TooLarge.into());
+                        }
+                    }
+                    if n == 0 && event.is_none() {
+                        return Ok((consumed, None));
+                    }
+                    event
+                }
+            };
+            let step = match event {
+                None => None,
+                Some(cpio::Event::Entry(entry)) => match self.rules.check(&entry)? {
+                    Item::Root => None,
+                    Item::Dir(path) => Some(Unpacked::Dir(path)),
+                    Item::File(path) => {
+                        self.writing = Some(true);
+                        Some(Unpacked::File(path))
+                    }
+                    Item::Skip => {
+                        self.writing = Some(false);
+                        None
+                    }
+                },
+                Some(cpio::Event::Data(data)) => {
+                    (self.writing == Some(true)).then(|| Unpacked::Data(data.to_vec()))
+                }
+                Some(cpio::Event::EntryEnd) => {
+                    (self.writing.take() == Some(true)).then_some(Unpacked::EndFile)
+                }
+                Some(cpio::Event::Trailer) => None,
+            };
+            if let Some(step) = step {
+                return Ok((consumed, Some(step)));
             }
         }
     }

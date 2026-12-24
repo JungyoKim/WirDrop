@@ -36,7 +36,8 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 pub struct Limits {
     pub http: http::Limits,
     pub plist: plist::Limits,
-    /// Largest `/Upload` body, compressed.
+    /// Largest `/Upload` body, compressed. This and `extract.max_total` grow
+    /// with what the accepted `/Ask` offers.
     pub max_upload_body: u64,
     pub extract: extract::Limits,
     /// Largest DVZip chunk (DVZ-3).
@@ -240,7 +241,7 @@ impl Connection {
     /// partial TLS records, queued socket bytes nor EOF are pending.
     pub fn finish_validated_dvzip_boundary(&mut self) -> bool {
         let eligible = matches!(&self.state, State::Upload(up)
-            if self.config.allow_dvzip_archive_boundary && up.kind == Compressor::DvZip
+            if self.config.allow_dvzip_archive_boundary && up.kind != Compressor::Gzip
             && up.unpacker.is_complete() && up.pending_pos == up.pending.len()
             && up.decoder.at_chunk_boundary() && self.input.is_empty() && !self.eof);
         if eligible {
@@ -692,8 +693,13 @@ impl Connection {
                 is_directory: f.is_directory,
             })
             .collect();
+        // The user accepted the sizes the /Ask gave, however large. Twice them leaves room for an
+        // offer that counts less than it sends (a photo's sidecar, a folder's records).
+        let offered = files.iter().filter_map(|f| f.size).fold(0, u64::saturating_add).saturating_mul(2);
         let config = self.config.clone();
-        let limits = &config.limits;
+        let mut limits = config.limits.clone();
+        limits.max_upload_body = limits.max_upload_body.max(offered);
+        limits.extract.max_total = limits.extract.max_total.max(offered);
         let decoder = match BodyDecoder::new(head.body, limits.max_upload_body, &limits.http) {
             Ok(decoder) => decoder,
             Err(e) => {

@@ -26,16 +26,20 @@ fn chunked(head: &[u8]) -> Vec<u8> {
     format!("{}\r\n\r\n", lines.join("\r\n")).into_bytes()
 }
 
-/// Uploads a DVZip archive in one chunk and leaves the connection open. Returns what the
-/// receiver saved and the sender's outcome, if they came within wait.
-async fn open_ended_upload(allow: bool, wait: Duration) -> (Option<Vec<PathBuf>>, Option<Outcome>) {
+/// Uploads an archive in one chunk and leaves the connection open. Returns what the receiver
+/// saved, once checked, and the sender's outcome, if they came within wait. What is sent is far
+/// over the receiver's own limits, but not over what the /Ask offers.
+async fn open_ended_upload(kind: Compressor, allow: bool, wait: Duration) -> (Option<Vec<PathBuf>>, Option<Outcome>) {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("clip.bin");
-    std::fs::write(&src, (0..400_000u32).map(|i| (i % 251) as u8).collect::<Vec<_>>()).unwrap();
+    let sent: Vec<u8> = (0..400_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&src, &sent).unwrap();
     let identity = tls::Identity::generate().unwrap();
     let mut config = Config::new("PC");
     config.allow_dvzip_archive_boundary = allow;
+    config.limits.max_upload_body = 1000;
+    config.limits.extract.max_total = 1000;
     let any = SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0);
     let (receiver, mut events) = Receiver::bind(any, &identity, Options::new(config, dir.path().join("in")))
         .await
@@ -43,7 +47,7 @@ async fn open_ended_upload(allow: bool, wait: Duration) -> (Option<Vec<PathBuf>>
     let addr = receiver.local_addr().unwrap();
     tokio::spawn(receiver.run());
 
-    let (offer, mut file, len) = prepare(&[src], Compressor::DvZip).unwrap();
+    let (offer, mut file, len) = prepare(&[src], kind).unwrap();
     let mut archive = Vec::new();
     file.read_to_end(&mut archive).unwrap();
     let connector = tokio_rustls::TlsConnector::from(tls::client_config(None).unwrap());
@@ -51,7 +55,7 @@ async fn open_ended_upload(allow: bool, wait: Duration) -> (Option<Vec<PathBuf>>
     let mut stream = connector.connect(tls::server_name(), tcp).await.unwrap();
     let cfg = sender::Config::new("Phone", "0123456789ab");
     let id = "6B1C4F0E-8E1A-4C3B-9D2A-1F2E3D4C5B6A";
-    let mut transfer = Transfer::new(&cfg, id, &offer, Some((Compressor::DvZip, Some(len))));
+    let mut transfer = Transfer::new(&cfg, id, &offer, Some((kind, Some(len))));
 
     let (mut saved, mut outcome) = (None, None);
     let mut deadline = Instant::now() + Duration::from_secs(10);
@@ -94,19 +98,23 @@ async fn open_ended_upload(allow: bool, wait: Duration) -> (Option<Vec<PathBuf>>
             () = sleep_until(deadline) => break,
         }
     }
+    if let Some(paths) = &saved {
+        assert!(paths.len() == 1 && std::fs::read(&paths[0]).unwrap() == sent);
+    }
     (saved, outcome)
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_open_ended_dvzip_upload_finishes_at_the_archive_boundary() {
-    let (saved, outcome) = open_ended_upload(true, Duration::from_secs(3)).await;
-    let saved = saved.expect("the receiver saved nothing");
-    assert_eq!(saved.len(), 1);
-    assert_eq!(outcome, Some(Outcome::Delivered));
+async fn an_open_ended_upload_finishes_at_the_archive_boundary() {
+    for kind in [Compressor::DvZip, Compressor::Zip] {
+        let (saved, outcome) = open_ended_upload(kind, true, Duration::from_secs(3)).await;
+        assert!(saved.is_some(), "the receiver saved nothing ({kind:?})");
+        assert_eq!(outcome, Some(Outcome::Delivered));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn without_the_boundary_it_waits_for_the_last_chunk() {
-    let (saved, outcome) = open_ended_upload(false, Duration::from_secs(1)).await;
+    let (saved, outcome) = open_ended_upload(Compressor::DvZip, false, Duration::from_secs(1)).await;
     assert!(saved.is_none() && outcome.is_none());
 }

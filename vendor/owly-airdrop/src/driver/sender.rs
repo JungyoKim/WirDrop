@@ -7,6 +7,9 @@
 //! (UP-1a), as an iPhone sends: packing it into a file first, for a
 //! `Content-Length` like Finder's, held a 1.26 GB video's `/Ask` back five
 //! seconds.
+//!
+//! The archive is a CPIO one, or, as from Apple senders, a ZIP one if any file
+//! is too large for that.
 
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
@@ -28,6 +31,7 @@ use super::tls::{self, Identity};
 use crate::proto::archive::compress::{Compressor, Encoder};
 use crate::proto::archive::cpio::{self, Entry};
 use crate::proto::archive::extract::RelPath;
+use crate::proto::archive::zip;
 use crate::proto::mdns::SUPPORTS_DVZIP;
 use crate::proto::messages::{AskFile, Offer};
 use crate::proto::sender::{self, Action, Config, Outcome, Receiver, ResponseReader, Transfer};
@@ -177,7 +181,7 @@ impl Sender {
 
     /// Asks the receiver at `addr` to take `payload`, and uploads it if it
     /// does. `receiver_flags` is its TXT `flags`, which decides between
-    /// DVZip and gzip.
+    /// DVZip and gzip for a CPIO archive.
     pub async fn send(
         &self,
         addr: SocketAddrV6,
@@ -185,7 +189,7 @@ impl Sender {
         receiver_flags: u32,
         events: Option<mpsc::UnboundedSender<Event>>,
     ) -> io::Result<Outcome> {
-        let compressor = if receiver_flags & SUPPORTS_DVZIP != 0 {
+        let mut compressor = if receiver_flags & SUPPORTS_DVZIP != 0 {
             Compressor::DvZip
         } else {
             Compressor::Gzip
@@ -194,9 +198,12 @@ impl Sender {
             Payload::Urls(urls) => (Offer::Urls(urls.clone()), None),
             Payload::Files(paths) => {
                 let paths = paths.clone();
-                let (offer, items) = tokio::task::spawn_blocking(move || offer_for(&paths))
+                let (offer, items, largest) = tokio::task::spawn_blocking(move || offer_for(&paths))
                     .await
                     .map_err(io::Error::other)??;
+                if largest > cpio::ODC_MAX_SIZE {
+                    compressor = Compressor::Zip;
+                }
                 let total = match &offer {
                     Offer::Files(files) => files.iter().filter_map(|f| f.size).sum(),
                     Offer::Urls(_) => 0,
@@ -401,18 +408,19 @@ pub fn prepare_cancellable(
 }
 
 /// The `/Ask` offer for `paths`, from their names and sizes without reading
-/// them, and the items to [pack].
-pub fn offer_for(paths: &[PathBuf]) -> io::Result<(Offer, Vec<(String, PathBuf)>)> {
+/// them, the items to [pack], and the largest file's size.
+pub fn offer_for(paths: &[PathBuf]) -> io::Result<(Offer, Vec<(String, PathBuf)>, u64)> {
     let items = items(paths, &|| Ok(()))?;
     let mut files = Vec::new();
+    let mut largest = 0;
     for (name, path) in &items {
         let meta = std::fs::symlink_metadata(path)?;
         let size = if meta.file_type().is_symlink() {
             return Err(invalid("symbolic links are not transferred".into()));
         } else if meta.is_dir() {
-            tree_size(path, &format!("./{name}"))?
+            tree_size(path, &format!("./{name}"), &mut largest)?
         } else if meta.is_file() {
-            fits(path, &meta)?;
+            largest = largest.max(meta.len());
             meta.len()
         } else {
             return Err(invalid(format!(
@@ -422,7 +430,7 @@ pub fn offer_for(paths: &[PathBuf]) -> io::Result<(Offer, Vec<(String, PathBuf)>
         };
         files.push(ask_file(name, &meta, size));
     }
-    Ok((Offer::Files(files), items))
+    Ok((Offer::Files(files), items, largest))
 }
 
 /// The items to send, named as they will arrive.
@@ -458,7 +466,7 @@ fn pack(
     out: impl Write,
 ) -> io::Result<Vec<AskFile>> {
     let mut writer = ArchiveWriter {
-        encoder: Encoder::new(compressor, Compression::fast()),
+        archive: Archive::new(compressor),
         out,
         ino: 1,
         check,
@@ -500,17 +508,6 @@ fn ask_file(name: &str, meta: &std::fs::Metadata, size: u64) -> AskFile {
         bom_path: format!("./{name}"),
         is_directory: meta.is_dir(),
     }
-}
-
-/// A file the odc archive can hold.
-fn fits(path: &Path, meta: &std::fs::Metadata) -> io::Result<()> {
-    if meta.len() > cpio::ODC_MAX_SIZE {
-        return Err(invalid(format!(
-            "{} is too large for an archive",
-            path.display()
-        )));
-    }
-    Ok(())
 }
 
 /// A directory's entries to send, in name order. Links (symlinks and
@@ -572,14 +569,15 @@ fn deep(name: &str) -> io::Result<()> {
 }
 
 /// The total file size [ArchiveWriter::tree] will pack under `path`.
-fn tree_size(path: &Path, name: &str) -> io::Result<u64> {
+/// Raises `largest` to the size of the largest file there.
+fn tree_size(path: &Path, name: &str, largest: &mut u64) -> io::Result<u64> {
     deep(name)?;
     let mut total = 0;
     for (child_name, child_path, meta) in children(path, &|| Ok(()))? {
         if meta.is_dir() {
-            total += tree_size(&child_path, &format!("{name}/{child_name}"))?;
+            total += tree_size(&child_path, &format!("{name}/{child_name}"), largest)?;
         } else {
-            fits(&child_path, &meta)?;
+            *largest = meta.len().max(*largest);
             total += meta.len();
         }
     }
@@ -601,7 +599,7 @@ fn mtime(meta: &std::fs::Metadata) -> u64 {
 const UID: u32 = 501;
 const GID: u32 = 20;
 
-/// UP-2: entries for an odc archive.
+/// UP-2: an archive's entries.
 pub fn file_entry(name: &str, size: u64, ino: u32, mtime: u64) -> Entry {
     Entry {
         name: name.into(),
@@ -628,8 +626,74 @@ pub fn dir_entry(name: &str, mtime: u64) -> Entry {
     }
 }
 
+/// An archive as it goes out: entries, each with its data, then the end. Each
+/// step returns the bytes it makes.
+enum Archive {
+    /// A CPIO archive, compressed as a whole.
+    Cpio(Encoder),
+    Zip(zip::Writer),
+}
+
+impl Archive {
+    fn new(compressor: Compressor) -> Self {
+        let level = Compression::fast();
+        match compressor {
+            Compressor::Gzip | Compressor::DvZip => Archive::Cpio(Encoder::new(compressor, level)),
+            Compressor::Zip => Archive::Zip(zip::Writer::new(level)),
+        }
+    }
+
+    /// The most entries it can have.
+    fn max_entries(&self) -> u32 {
+        match self {
+            Archive::Cpio(_) => 100_000,
+            Archive::Zip(_) => zip::MAX_ENTRIES as u32,
+        }
+    }
+
+    fn entry(&mut self, entry: &Entry) -> io::Result<Vec<u8>> {
+        match self {
+            // It grew since the archive's kind was chosen.
+            Archive::Cpio(_) if entry.size > cpio::ODC_MAX_SIZE => {
+                Err(invalid(format!("{} is too large for a CPIO archive", entry.name)))
+            }
+            Archive::Cpio(encoder) => {
+                let header = encoder.write(&cpio::odc_header(entry));
+                encoder.next_file();
+                Ok(header)
+            }
+            Archive::Zip(zip) => Ok(zip.entry(entry)),
+        }
+    }
+
+    fn data(&mut self, data: &[u8]) -> Vec<u8> {
+        match self {
+            Archive::Cpio(encoder) => encoder.write(data),
+            Archive::Zip(zip) => zip.data(data),
+        }
+    }
+
+    fn end_entry(&mut self) -> Vec<u8> {
+        match self {
+            Archive::Cpio(_) => Vec::new(),
+            Archive::Zip(zip) => zip.end_entry(),
+        }
+    }
+
+    fn finish(self) -> Vec<u8> {
+        match self {
+            Archive::Cpio(mut encoder) => {
+                let mut end = encoder.write(&cpio::odc_trailer());
+                end.extend(encoder.finish());
+                end
+            }
+            Archive::Zip(zip) => zip.finish(),
+        }
+    }
+}
+
 struct ArchiveWriter<'a, W: Write> {
-    encoder: Encoder,
+    archive: Archive,
     out: W,
     ino: u32,
     check: &'a dyn Fn() -> io::Result<()>,
@@ -638,16 +702,15 @@ struct ArchiveWriter<'a, W: Write> {
 impl<W: Write> ArchiveWriter<'_, W> {
     fn entry(&mut self, entry: &Entry, data: Option<&mut dyn Read>) -> io::Result<()> {
         (self.check)()?;
-        if self.ino > 100_000 {
+        if self.ino > self.archive.max_entries() {
             return Err(invalid("too many archive entries".into()));
         }
         let mut entry = entry.clone();
         entry.ino = self.ino;
         self.ino += 1;
-        let header = self.encoder.write(&cpio::odc_header(&entry));
+        let header = self.archive.entry(&entry)?;
         self.out.write_all(&header)?;
         if let Some(data) = data {
-            self.encoder.next_file();
             let mut left = entry.size;
             let mut buf = vec![0; 64 << 10];
             while left > 0 {
@@ -660,16 +723,15 @@ impl<W: Write> ArchiveWriter<'_, W> {
                     ));
                 }
                 left -= n as u64;
-                let compressed = self.encoder.write(&buf[..n]);
-                self.out.write_all(&compressed)?;
+                let packed = self.archive.data(&buf[..n]);
+                self.out.write_all(&packed)?;
             }
         }
-        Ok(())
+        self.out.write_all(&self.archive.end_entry())
     }
 
     fn file(&mut self, path: &Path, name: &str, meta: &std::fs::Metadata) -> io::Result<()> {
         (self.check)()?;
-        fits(path, meta)?;
         let mut file = File::open(path)?;
         self.entry(
             &file_entry(name, meta.len(), 0, mtime(meta)),
@@ -697,9 +759,7 @@ impl<W: Write> ArchiveWriter<'_, W> {
 
     fn finish(mut self) -> io::Result<()> {
         (self.check)()?;
-        let trailer = self.encoder.write(&cpio::odc_trailer());
-        self.out.write_all(&trailer)?;
-        self.out.write_all(&self.encoder.finish())?;
+        self.out.write_all(&self.archive.finish())?;
         self.out.flush()
     }
 }

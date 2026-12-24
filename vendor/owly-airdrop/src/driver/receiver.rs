@@ -33,7 +33,7 @@ const MAX_PER_PEER: usize = 4;
 /// 1 KiB/s, or it's ended: a trickle would otherwise hold it open for good.
 const MIN_UPLOAD_BYTES: u64 = 32 << 10;
 const RATE_WINDOW: Duration = Duration::from_secs(30);
-/// iOS may send a DVZip upload with no length and keep the connection open after the archive,
+/// iOS may send a DVZip (or ZIP) upload with no length and keep the connection open after the archive,
 /// waiting for the answer. With `allow_dvzip_archive_boundary`, the upload ends at the archive's
 /// end once nothing more has arrived for this long.
 const BOUNDARY_QUIET: Duration = Duration::from_millis(50);
@@ -576,7 +576,7 @@ impl Task {
                 }
                 () = sleep(BOUNDARY_QUIET), if boundary => {
                     if conn.finish_validated_dvzip_boundary() {
-                        tracing::info!(peer = %self.peer, "upload ended at the DVZip archive boundary");
+                        tracing::info!(peer = %self.peer, "upload ended with its archive, before the body did");
                     }
                 }
                 reply = async { answer.as_mut().unwrap().await }, if prompting => {

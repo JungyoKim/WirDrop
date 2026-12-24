@@ -15,6 +15,10 @@ This copy carries changes for Windows and current iPhones, under the same licens
 - the receiver driver ends a DVZip upload at the archive's end when iOS leaves the connection
   open without the last chunk (`Config::allow_dvzip_archive_boundary`, `tests/dvzip_boundary.rs`),
   logs each upload's compression, and reports an upload that stops as `Failed`;
+- a file of 8 GiB or more, which a CPIO header can't describe, turns the whole upload into a ZIP
+  archive (`application/zip`), as Apple devices do, and those are received too
+  (`src/proto/archive/zip.rs`); the receiver's size limits grow with what the accepted `/Ask`
+  offers;
 - a sender's record is read only from the content Apple signed, with bounded nesting; names from
   strangers are cut to 256 characters; characters Windows has no room for in a file name become
   `_`; an accepted request whose sender vanishes is reported; from upstream, the idle time starts

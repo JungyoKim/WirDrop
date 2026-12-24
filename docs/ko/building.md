@@ -54,6 +54,8 @@ wirdrop-cli send .\photo.jpg --to iPhone
   골라 볼 수 있습니다.
 - `scripts/check-transfer.ps1`은 루프백 전송 테스트(한글 파일 이름, 폴더, 거절, 256 MB 속도)를
   돌리고, 그 결과와 엔진 로그의 실제 전송을 내 PC에 저장한 기준선(`-SaveBaseline`)과 견줍니다.
+- 8 GiB부터는 CPIO 대신 ZIP으로 묶어 주고받습니다. 이 테스트는 임시 폴더에 17 GB가 필요해 따로
+  돌립니다: `cargo test -p wirdrop --release --test loopback over_8_gib -- --ignored --nocapture`.
 - 데모는 무선 없이 아일랜드의 모든 카드와 메뉴를 보여 줍니다:
   `cargo run -p wirdrop-island --example demo gallery`, `cargo run -p wirdrop-menu --example demo`.
 

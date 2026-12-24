@@ -55,6 +55,9 @@ by hand (Actions → Release → Run workflow) to build everything without publi
 - `scripts/check-transfer.ps1` runs a loopback transfer test (Korean file names, folders, a
   declined request and a 256 MB speed run) and compares it, and the real transfers in the engine's
   log, with a baseline saved on your PC (`-SaveBaseline`).
+- Files of 8 GiB and more travel in a ZIP archive instead of a CPIO one. A test of that needs
+  17 GB in the temporary folder, so it's run by hand:
+  `cargo test -p wirdrop --release --test loopback over_8_gib -- --ignored --nocapture`.
 - The demos show every island card and menu without a radio:
   `cargo run -p wirdrop-island --example demo gallery` and `cargo run -p wirdrop-menu --example demo`.
 

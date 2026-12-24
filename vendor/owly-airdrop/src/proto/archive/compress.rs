@@ -1,7 +1,7 @@
-//! The two `/Upload` compressions: gzip (`application/x-cpio`) and DVZip
-//! (`application/x-dvzip`, DVZ-1–3). Decoders are push-based and write into a
-//! caller's buffer, so output per call is bounded however well the input
-//! compresses.
+//! The two `/Upload` compressions of a CPIO archive: gzip
+//! (`application/x-cpio`) and DVZip (`application/x-dvzip`, DVZ-1–3).
+//! Decoders are push-based and write into a caller's buffer, so output per
+//! call is bounded however well the input compresses.
 
 use std::fmt;
 
@@ -33,6 +33,10 @@ impl std::error::Error for Error {}
 pub enum Compressor {
     Gzip,
     DvZip,
+    /// Not a CPIO archive but a ZIP one, which deflates each file itself:
+    /// what Apple senders use once a file is too large for CPIO
+    /// ([super::zip]).
+    Zip,
 }
 
 impl Compressor {
@@ -40,6 +44,7 @@ impl Compressor {
         match self {
             Compressor::Gzip => "application/x-cpio",
             Compressor::DvZip => "application/x-dvzip",
+            Compressor::Zip => "application/zip",
         }
     }
 
@@ -50,6 +55,8 @@ impl Compressor {
             Some(Compressor::Gzip)
         } else if essence.eq_ignore_ascii_case("application/x-dvzip") {
             Some(Compressor::DvZip)
+        } else if essence.eq_ignore_ascii_case("application/zip") {
+            Some(Compressor::Zip)
         } else {
             None
         }
@@ -70,10 +77,12 @@ pub enum Decoder {
 }
 
 impl Decoder {
+    /// A ZIP archive has no compression around it: [super::zip::Reader] reads it.
     pub fn new(kind: Compressor, max_dvzip_chunk: u32) -> Self {
         match kind {
             Compressor::Gzip => Decoder::Gzip(GzipDecoder::new()),
             Compressor::DvZip => Decoder::DvZip(DvZipDecoder::new(max_dvzip_chunk)),
+            Compressor::Zip => unreachable!("a ZIP archive isn't compressed as a whole"),
         }
     }
 
@@ -384,10 +393,7 @@ pub struct Encoder {
     piece_len: usize,
     piece: Vec<u8>,
     probe: Probe,
-    /// gzip: deflating since the last stored piece, sync-flushed after each
-    /// piece. A fresh one follows each stored run, so none refers back into
-    /// bytes it didn't see.
-    deflate: Option<Compress>,
+    deflate: Deflater,
     crc: Crc,
     started: bool,
 }
@@ -400,7 +406,7 @@ pub struct Encoder {
 /// gzip), twice as many after each further miss, up to [MAX_STORE_RUN]; each
 /// file is tried afresh.
 #[derive(Debug, Default, Clone, Copy)]
-struct Probe {
+pub(super) struct Probe {
     misses: u32,
     store_left: u32,
 }
@@ -409,10 +415,10 @@ struct Probe {
 /// between two tries.
 const MAX_STORE_RUN: u32 = 63;
 
-/// gzip pieces: four whole stored blocks (at most 65535 bytes each). 64 KiB
-/// pieces left a 1-byte block after every 65535, and a 1.26 GB video then
-/// reached an iPhone at 52 to 56 MB/s instead of 73 to 75.
-const GZIP_PIECE: usize = 4 * 0xffff;
+/// gzip's and ZIP's pieces: four whole stored blocks (at most 65535 bytes
+/// each). 64 KiB pieces left a 1-byte block after every 65535, and a 1.26 GB
+/// video then reached an iPhone at 52 to 56 MB/s instead of 73 to 75.
+pub(super) const GZIP_PIECE: usize = 4 * 0xffff;
 
 impl Probe {
     /// Whether to try deflating the next piece.
@@ -437,6 +443,48 @@ impl Probe {
     }
 }
 
+/// A raw deflate stream written piece by piece, each deflated or stored as
+/// its [Probe] decides, and each ending on a byte with the stream open.
+pub(super) struct Deflater {
+    level: Compression,
+    /// Deflating since the last stored piece, sync-flushed after each piece.
+    /// A fresh one follows each stored run, so none refers back into bytes
+    /// it didn't see.
+    deflate: Option<Compress>,
+}
+
+/// What ends a [Deflater]'s stream: the last block, stored and empty.
+pub(super) const LAST_BLOCK: [u8; 5] = [1, 0, 0, 0xff, 0xff];
+
+impl Deflater {
+    pub(super) fn new(level: Compression) -> Self {
+        Deflater { level, deflate: None }
+    }
+
+    /// Adds `piece`, best of [GZIP_PIECE] bytes, to the stream in `out`.
+    pub(super) fn piece(&mut self, piece: &[u8], probe: &mut Probe, out: &mut Vec<u8>) {
+        if probe.try_next() {
+            let level = self.level;
+            let z = self.deflate.get_or_insert_with(|| Compress::new(level, false));
+            let start = out.len();
+            deflate_synced(z, piece, out);
+            if probe.shrank(piece.len(), out.len() - start) {
+                return;
+            }
+            out.truncate(start);
+            self.deflate = None;
+        }
+        // Stored blocks: a sync flush, or the header, left the stream on a byte.
+        for block in piece.chunks(0xffff) {
+            let len = block.len() as u16;
+            out.push(0);
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&(!len).to_le_bytes());
+            out.extend_from_slice(block);
+        }
+    }
+}
+
 /// The gzip header flate2 writes at level 1, as before.
 const GZIP_HEADER: [u8; 10] = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 4, 255];
 
@@ -445,6 +493,7 @@ impl Encoder {
         let piece_len = match kind {
             Compressor::DvZip => DVZIP_PIECE,
             Compressor::Gzip => GZIP_PIECE,
+            Compressor::Zip => unreachable!("a ZIP archive isn't compressed as a whole"),
         };
         Encoder {
             kind,
@@ -452,7 +501,7 @@ impl Encoder {
             piece_len,
             piece: Vec::with_capacity(piece_len),
             probe: Probe::default(),
-            deflate: None,
+            deflate: Deflater::new(level),
             crc: Crc::new(),
             started: false,
         }
@@ -485,8 +534,7 @@ impl Encoder {
             self.flush_piece(&mut out);
         }
         if self.kind == Compressor::Gzip {
-            // The last block, stored and empty, then CRC-32 and size.
-            out.extend_from_slice(&[1, 0, 0, 0xff, 0xff]);
+            out.extend_from_slice(&LAST_BLOCK);
             out.extend_from_slice(&self.crc.sum().to_le_bytes());
             out.extend_from_slice(&self.crc.amount().to_le_bytes());
         }
@@ -516,29 +564,9 @@ impl Encoder {
                 out.extend_from_slice(&(piece.len() as u32 | STORED).to_be_bytes());
                 out.extend_from_slice(&piece);
             }
-            Compressor::Gzip => {
+            Compressor::Gzip | Compressor::Zip => {
                 self.crc.update(&piece);
-                if self.probe.try_next() {
-                    let level = self.level;
-                    let z = self.deflate.get_or_insert_with(|| Compress::new(level, false));
-                    let start = out.len();
-                    deflate_synced(z, &piece, out);
-                    if self.probe.shrank(piece.len(), out.len() - start) {
-                        self.piece = piece;
-                        self.piece.clear();
-                        return;
-                    }
-                    out.truncate(start);
-                    self.deflate = None;
-                }
-                // Stored blocks: a sync flush, or the header, left the stream on a byte.
-                for block in piece.chunks(0xffff) {
-                    let len = block.len() as u16;
-                    out.push(0);
-                    out.extend_from_slice(&len.to_le_bytes());
-                    out.extend_from_slice(&(!len).to_le_bytes());
-                    out.extend_from_slice(block);
-                }
+                self.deflate.piece(&piece, &mut self.probe, out);
             }
         }
         self.piece = piece;
