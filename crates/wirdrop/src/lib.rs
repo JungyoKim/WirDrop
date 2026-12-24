@@ -11,6 +11,7 @@
 //!   필요합니다.
 //! - [airdrop]: awdl0 위의 owly-airdrop 받는 쪽과 보내는 쪽. TLS 신원(있으면 Apple ID 신원)은
 //!   [identity]가, 보낼 때 폰 깨우기는 [ble]가 맡습니다.
+//! - [rights]: SYSTEM 서비스로 돌 때 사용자의 일은 사용자의 권한으로 합니다.
 //!
 //! 받는 앱의 예:
 //!
@@ -39,6 +40,7 @@ pub mod firewall;
 pub mod identity;
 pub mod link;
 pub mod netif;
+pub mod rights;
 pub mod usbfwd;
 
 pub use airdrop::{Discovered, Discovery, Profile, Receiving, Seat, SendHandle, Target};

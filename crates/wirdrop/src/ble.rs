@@ -12,6 +12,7 @@ use windows::Devices::Bluetooth::Advertisement::{
 use windows::Storage::Streams::DataWriter;
 
 use crate::identity::Account;
+use crate::rights;
 
 /// 살아 있는 동안 광고합니다.
 pub struct BleWake {
@@ -28,6 +29,10 @@ impl BleWake {
     /// ID에 로그인하지 않은 PC) 해시 0으로 하나는 광고합니다: "모든 사람" 모드의 폰은 그것에 깹니다.
     /// 첫 광고를 못 시작할 때만 실패합니다. 여럿은 Windows가 번갈아 보냅니다.
     pub fn start_for(accounts: &[Account]) -> io::Result<BleWake> {
+        rights::elevated(|| Self::start_elevated(accounts))
+    }
+
+    fn start_elevated(accounts: &[Account]) -> io::Result<BleWake> {
         // WinRT에는 COM이 필요합니다: 어느 스레드가 시작했든 광고기를 위해 프로세스의 다중 스레드
         // 아파트를 살려 둡니다.
         static MTA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -84,9 +89,11 @@ fn publish(payload: &[u8]) -> io::Result<BluetoothLEAdvertisementPublisher> {
 
 impl Drop for BleWake {
     fn drop(&mut self) {
-        for p in &self.publishers {
-            let _ = p.Stop();
-        }
+        rights::elevated(|| {
+            for p in self.publishers.drain(..) {
+                let _ = p.Stop();
+            }
+        });
     }
 }
 

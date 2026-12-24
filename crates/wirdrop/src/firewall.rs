@@ -79,14 +79,15 @@ impl Drop for FirewallRules {
 }
 
 fn netsh(args: &[&str]) -> io::Result<()> {
-    let status = Command::new("netsh")
+    let mut netsh = Command::new("netsh");
+    netsh
         .args(["advfirewall", "firewall"])
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()?;
+        .creation_flags(CREATE_NO_WINDOW);
+    let status = crate::rights::elevated(|| netsh.status())?;
     if status.success() {
         Ok(())
     } else {

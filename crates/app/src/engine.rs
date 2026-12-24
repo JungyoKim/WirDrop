@@ -5,7 +5,7 @@
 //! 파이프가 닫히면 링크를 내리고 끝납니다.
 use std::collections::HashMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use wirdrop::airdrop::{self, Media, Offer, Outcome, Payload, ReceiverEvent, Request, SendEvent};
 use wirdrop::owly_airdrop::proto::apple_id::{self, Relation};
 use wirdrop::owly_awdl::MacAddr;
-use wirdrop::{Account, Discovered, Discovery, FirewallRules, Identity, Link, LinkConfig, Profile, Receiving, Seat, State, Target};
+use wirdrop::{Account, Discovered, Discovery, FirewallRules, Identity, Link, LinkConfig, Profile, Receiving, Seat, State, Target, rights};
 
 use crate::ipc::{Conn, EngineConfig, FileInfo, IncomingInfo, Msg, Phase, Role, SendState, TargetInfo, TargetRef};
 
@@ -59,12 +59,30 @@ pub fn main() -> io::Result<()> {
     crate::paths::init_log("engine");
     wirdrop::init_tls();
     crate::win::full_speed();
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
-    let result = rt.block_on(run());
+    // 엔진의 모든 스레드는 사용자의 권한으로 돌고, 권한이 필요한 곳만 [rights::elevated]로 되돌아갑니다.
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .on_thread_start(rights::this_thread_as_user)
+        .enable_all()
+        .build()?;
+    let result = rights::as_user(|| {
+        temp_files_in(&crate::paths::cache_dir());
+        rt.block_on(run())
+    });
     if let Err(e) = &result {
         tracing::error!("engine stopped: {e}");
     }
     result
+}
+
+/// 임시 파일(보낼 것을 묶은 것)을 사용자의 폴더에 둡니다: 서비스의 기본 자리(Windows\SystemTemp)는
+/// 사용자가 쓸 수 없습니다.
+fn temp_files_in(dir: &Path) {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        tracing::warn!("no folder for temporary files in {}: {e}", dir.display());
+        return;
+    }
+    let _ = tempfile::env::override_temp_dir(dir);
 }
 
 async fn run() -> io::Result<()> {
@@ -149,7 +167,6 @@ fn members(cfg: &EngineConfig, state: &State) -> io::Result<Vec<Member>> {
     for dir in &cfg.apple_ids {
         let identity = match Identity::apple_id_as(&dir.identity, Account::new()) {
             Ok(identity) => identity,
-            // 엔진은 LocalSystem 서비스입니다: 그 사용자만 읽을 수 있는 폴더는 비어 보입니다.
             Err(e) => {
                 tracing::warn!(
                     "can't read the Apple ID identity in {} ({e}), so going on without it",
@@ -218,7 +235,7 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
     tracing::info!("starting the link: {cfg:?}");
     status(pipe, Phase::Starting, "turning on the USB adapter").await?;
     let usbfwd = crate::paths::beside("usbfwd.exe");
-    let stale = crate::win::kill_running(&usbfwd);
+    let stale = rights::elevated(|| crate::win::kill_running(&usbfwd));
     if stale > 0 {
         tracing::warn!("ended {stale} usbfwd left over from an earlier run");
         tokio::time::sleep(Duration::from_millis(500)).await;

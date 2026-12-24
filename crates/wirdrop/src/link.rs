@@ -10,6 +10,7 @@ use tokio::sync::watch;
 use crate::air::UdpAir;
 use crate::config::{Tuning, awdl_config, same_80mhz};
 use crate::netif::{self, WintunNetif};
+use crate::rights;
 use crate::usbfwd::{Usbfwd, UsbfwdOptions};
 
 #[derive(Debug, Clone)]
@@ -74,6 +75,10 @@ impl Link {
     /// 링크를 올립니다. awdl0을 만들고 USB 어댑터를 올리는 동안(나란히, 몇 초) 막히므로 블로킹
     /// 스레드(tokio::task::spawn_blocking)에서 부르세요. awdl0 때문에 관리자 권한이 필요합니다.
     pub fn start(cfg: LinkConfig) -> io::Result<Link> {
+        rights::elevated(|| Self::start_elevated(cfg))
+    }
+
+    fn start_elevated(cfg: LinkConfig) -> io::Result<Link> {
         let timer = TimerPeriod::new();
         let mut awdl = awdl_config(cfg.mac, &cfg.name, cfg.channel, &cfg.tuning)?;
         if cfg.tuning.follow_channels && cfg.usbfwd.bandwidth_mhz == 80 {
@@ -175,10 +180,12 @@ impl Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
-        if let Some(node) = self.node.take() {
-            node.stop();
-        }
-        self.usbfwd.take();
+        rights::elevated(|| {
+            if let Some(node) = self.node.take() {
+                node.stop();
+            }
+            self.usbfwd.take();
+        });
         tracing::info!("AWDL down");
     }
 }

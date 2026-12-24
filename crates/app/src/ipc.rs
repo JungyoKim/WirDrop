@@ -290,7 +290,9 @@ impl Conn<NamedPipeClient> {
         let name = pipe_name();
         let deadline = tokio::time::Instant::now() + wait;
         let client = loop {
-            match ClientOptions::new().open(&name) {
+            // 서비스의 권한으로 엽니다: 관리자 권한으로 띄운 트레이의 파이프에도 닿게. tokio는 파이프를 연 쪽이
+            // 우리 권한을 빌려 쓰지 못하게 접속합니다 (SECURITY_IDENTIFICATION).
+            match wirdrop::rights::elevated(|| ClientOptions::new().open(&name)) {
                 Ok(c) => break c,
                 Err(e)
                     if tokio::time::Instant::now() < deadline
@@ -301,6 +303,12 @@ impl Conn<NamedPipeClient> {
                 Err(e) => return Err(e),
             }
         };
+        if !wirdrop::rights::made_by_user(&client)? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{name} isn't this user's WirDrop"),
+            ));
+        }
         let mut conn = Conn::new(client);
         conn.send(&Msg::Hello {
             role,

@@ -63,7 +63,6 @@ impl Identity {
         match apple_dir {
             Some(dir) => match std::fs::metadata(dir.join("validation_record.cms")) {
                 Ok(m) if m.is_file() => Self::apple_id(dir),
-                // 엔진은 LocalSystem 서비스입니다: 그 사용자만 읽을 수 있는 폴더는 비어 보입니다.
                 result => {
                     let why = result.err().map_or_else(|| "not a file".to_string(), |e| e.to_string());
                     tracing::warn!("can't read the Apple ID identity in {} ({why}), so going on without it", dir.display());

@@ -25,7 +25,7 @@ pub fn data_dir() -> PathBuf {
     wirdrop::State::default_dir().unwrap_or_else(|| std::env::temp_dir().join("WirDrop"))
 }
 
-/// 엔진 서비스는 SYSTEM 프로필로 SYSTEM 권한에서 돌므로 트레이 사용자의 폴더를 씁니다.
+/// 엔진 서비스의 프로필은 SYSTEM의 것이므로 트레이 사용자의 폴더를 씁니다.
 pub fn set_data_dir(dir: PathBuf) {
     let _ = DATA.set(dir);
 }
@@ -184,12 +184,13 @@ pub fn init_log(role: &str) {
     if ONCE.set(()).is_err() {
         return;
     }
-    let dir = data_dir().join("logs");
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join(format!("{role}.log"));
-    let Some(file) = LogFile::open(path, role) else {
-        return;
-    };
+    // 로그는 사용자의 폴더에 있습니다: 서비스도 사용자로 엽니다.
+    let file = wirdrop::rights::as_user(|| {
+        let dir = data_dir().join("logs");
+        let _ = std::fs::create_dir_all(&dir);
+        LogFile::open(dir.join(format!("{role}.log")), role)
+    });
+    let Some(file) = file else { return };
     let default = if role == "engine" {
         "info,owly_airdrop::driver::receiver=debug"
     } else {
@@ -230,11 +231,14 @@ impl LogFile {
     /// 봅니다.
     fn roll(&mut self) {
         self.size = 0;
-        if std::fs::rename(&self.path, self.path.with_extension("old.log")).is_ok()
-            && let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(&self.path)
-        {
-            self.file = file;
-        }
+        // 어느 스레드든 로그를 남기므로, 서비스의 권한으로 도는 스레드일 수도 있습니다.
+        wirdrop::rights::as_user(|| {
+            if std::fs::rename(&self.path, self.path.with_extension("old.log")).is_ok()
+                && let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(&self.path)
+            {
+                self.file = file;
+            }
+        });
     }
 }
 

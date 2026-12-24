@@ -32,7 +32,9 @@ flowchart LR
   awdl0이라는 [Wintun](https://www.wintun.net) 어댑터 사이에서 돌리고, 그렇게 생긴 IPv6 링크
   위에서 owly의 AirDrop 보내기와 받기를 돌립니다.
 - **WirDrop.exe**(`crates/app`)는 트레이 앱, 엔진, 업데이트를 맡습니다. 엔진은 WirDropEngine
-  서비스에서 돌기 때문에 시작할 때마다 관리자 권한을 묻지 않습니다.
+  서비스에서 돌기 때문에 시작할 때마다 관리자 권한을 묻지 않습니다. 서비스의 권한은 무선 랜카드와
+  awdl0, 방화벽 규칙에만 쓰고, 파일은 로그인한 사용자의 권한으로 읽고 씁니다
+  (`crates/wirdrop/src/rights.rs`).
 - **아일랜드**(`crates/island`)는 Windows.UI.Composition과 Direct2D로 카드를 그립니다. 윤곽은
   합성기의 애니메이션이고 내용은 바뀔 때만 다시 그리므로, 움직이는 동안에도 거의 자원을 쓰지
   않습니다. 글꼴은 Pretendard, 아이콘은 Framework7 Icons입니다.

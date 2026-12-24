@@ -33,7 +33,9 @@ flowchart LR
   radio and a [Wintun](https://www.wintun.net) adapter named awdl0, and owly's AirDrop sender and
   receiver over the resulting IPv6 link.
 - **WirDrop.exe** (`crates/app`) is the tray app, the engine and the updater. The engine runs in
-  the WirDropEngine service, so there's no administrator prompt each time it starts.
+  the WirDropEngine service, so there's no administrator prompt each time it starts. The service's
+  own rights go to the adapter, awdl0 and the firewall rules only; your files are read and written
+  with your rights (`crates/wirdrop/src/rights.rs`).
 - **The island** (`crates/island`) draws its cards with Windows.UI.Composition and Direct2D: the
   outline is a compositor animation and the content is redrawn only when it changes, so it costs
   almost nothing while it moves. Text is Pretendard and icons are Framework7 Icons.

@@ -2,7 +2,8 @@
 //! 관리자 권한으로 한 번 등록합니다: 엔진 파일은 관리자만 바꿀 수 있는 Program Files에 두고 (SYSTEM
 //! 서비스가 무엇을 돌릴지는 관리자만 정합니다), 로그인한 누구나 시작하고 멈출 수 있습니다. 트레이가
 //! 자기 세션과 데이터 폴더로 시작하면 서비스는 그 트레이를 위해 엔진을 평소처럼 돌리고, 트레이가
-//! 놓아 주면 멈춥니다.
+//! 놓아 주면 멈춥니다. SYSTEM의 권한은 어댑터와 awdl0, 방화벽에만 쓰고 나머지는 그 사용자의 권한으로
+//! 합니다 (wirdrop::rights).
 //!
 //! --update로 시작하면 대신 더 새 릴리스를 놓고(update.rs) 멈춥니다: 업데이트에도 Program Files에
 //! 대한 같은 권한이 필요하고, 창은 띄우지 않습니다.
@@ -44,14 +45,19 @@ fn service_main(args: Vec<OsString>) {
     // 트레이가 준 시작 인자 (서비스 이름 뒤): --session N --local-app-data DIR.
     let args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+    // 로그인한 누구나 아무 인자로나 서비스를 시작할 수 있습니다. 그래서 인자가 가리키는 폴더도, 트레이가
+    // 시키는 일도 그 세션의 사용자 권한으로만 합니다 (wirdrop::rights 참고).
+    let session = value("--session").and_then(|s| s.parse().ok());
+    let user = match session {
+        Some(session) => {
+            crate::ipc::set_session(session);
+            wirdrop::rights::act_for(session)
+        }
+        None => Err(io::Error::from(io::ErrorKind::InvalidInput)),
+    };
     if let Some(dir) = value("--local-app-data") {
         // 로그, AWDL 주소, Apple ID 신원은 사용자 폴더에 있습니다.
-        // SAFETY: 아직 우리 것이 아무것도 돌지 않습니다.
-        unsafe { std::env::set_var("LOCALAPPDATA", &dir) };
         crate::paths::set_data_dir(std::path::PathBuf::from(dir).join("WirDrop"));
-    }
-    if let Some(session) = value("--session").and_then(|s| s.parse().ok()) {
-        crate::ipc::set_session(session);
     }
     let handler = |control| match control {
         ServiceControl::Stop | ServiceControl::Shutdown => {
@@ -69,6 +75,11 @@ fn service_main(args: Vec<OsString>) {
     report(ServiceState::Running, 0);
     // 앞선 업데이트가 남긴 것: 옆으로 비켜 둔 파일들 (아무도 잡고 있지 않을 때).
     crate::update::tidy(&install_dir());
+    // 사용자가 없으면 (막 로그아웃했을 때) 할 일도, 로그를 둘 곳도 없습니다: 까닭은 종료 코드로 남깁니다.
+    if let Err(e) = user {
+        report(ServiceState::Stopped, e.raw_os_error().map_or(1, |e| e as u32));
+        return;
+    }
     if args.iter().any(|a| a == "--update") {
         crate::paths::init_log("update");
         let code = match crate::update::apply(&install_dir()) {
