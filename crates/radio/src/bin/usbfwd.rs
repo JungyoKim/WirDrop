@@ -1663,12 +1663,21 @@ fn adapter() -> UsbId {
 /// --identify: 새 어댑터가 드라이버에 맞는지 보내기 전에 봅니다. MAC 전원만 켜 efuse를 읽고 다시 끄므로
 /// 펌웨어, RF, 보정은 시작하지 않습니다. 공개 이슈에 붙일 출력이라 MAC 주소와 efuse 원본은 적지 않습니다.
 fn identify() -> io::Result<()> {
-    let id = chosen()
-        .or_else(|| [UsbId::T3U_NANO, UsbId::T3U_PLUS].into_iter().find(|&id| Usb::present(id)))
-        .ok_or_else(|| io::Error::other("no RTL8822BU adapter bound to WinUSB"))?;
-    if rtl8922a::USB_IDS.contains(&id) {
+    let wanted = chosen().map_or(vec![UsbId::T3U_NANO, UsbId::T3U_PLUS], |id| vec![id]);
+    if wanted.iter().any(|id| rtl8922a::USB_IDS.contains(id)) {
         return Err(io::Error::other("--identify is for RTL8822BU adapters"));
     }
+    // 막 WinUSB로 바꾼 어댑터는 잠깐 뒤에 나타납니다.
+    let t = Instant::now();
+    let id = loop {
+        if let Some(&id) = wanted.iter().find(|&&id| Usb::present(id)) {
+            break id;
+        }
+        if t.elapsed() >= Duration::from_secs(5) {
+            return Err(io::Error::other("no RTL8822BU adapter on WinUSB"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
     let usb = Usb::open(id)?;
     println!("adapter      {:04x}:{:04x}", id.vid, id.pid);
     println!(

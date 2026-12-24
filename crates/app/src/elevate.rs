@@ -199,12 +199,19 @@ pub fn start_engine() -> io::Result<()> {
     })
 }
 
-/// WirDrop.exe --setup [--menu on|off] [--service on|off] [--driver on|off|probe]을 관리자
+/// "2357:0138" (제조사:제품, 16진수).
+fn usb_id(text: &str) -> Option<(u16, u16)> {
+    let (vid, pid) = text.split_once(':')?;
+    Some((u16::from_str_radix(vid, 16).ok()?, u16::from_str_radix(pid, 16).ok()?))
+}
+
+/// WirDrop.exe --setup [--menu on|off] [--service on|off] [--driver on|off|probe [--adapter VID:PID]]을 관리자
 /// 권한으로: 탐색기 메뉴, 엔진 서비스, WinUSB 위의 어댑터 (driver.rs).
 pub fn setup_main(args: &[String]) -> io::Result<()> {
     crate::paths::init_log("setup");
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).map(String::as_str);
     let (menu, service, driver) = (value("--menu"), value("--service"), value("--driver"));
+    let adapter = value("--adapter").and_then(usb_id);
     // 앞의 것이 어찌 되었든 요청한 부분을 모두 합니다 (설치는 셋을 한꺼번에 요청합니다). 결과는 첫
     // 실패입니다.
     let results = [
@@ -214,9 +221,11 @@ pub fn setup_main(args: &[String]) -> io::Result<()> {
             _ => Ok(()),
         },
         match driver {
-            Some("on") => crate::driver::bind().map(drop),
-            Some("off") => crate::driver::unbind().map(drop),
-            Some("probe") => crate::driver::probe(),
+            // 못 읽는 --adapter를 모든 어댑터로 여기지 않습니다.
+            Some(_) if value("--adapter").is_some() && adapter.is_none() => Err(io::Error::other("--adapter wants VID:PID, like 2357:0138")),
+            Some("on") => crate::driver::bind(adapter).map(drop),
+            Some("off") => crate::driver::unbind(adapter).map(drop),
+            Some("probe") => crate::driver::probe(adapter),
             _ => Ok(()),
         },
         match menu {
@@ -327,6 +336,13 @@ pub fn set_autostart(on: bool) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn usb_ids_read_as_hex() {
+        assert_eq!(super::usb_id("2357:0138"), Some((0x2357, 0x0138)));
+        assert_eq!(super::usb_id("2357"), None);
+        assert_eq!(super::usb_id("2357:xyz"), None);
+    }
+
     #[test]
     fn arguments_survive_the_command_line() {
         let args = ["--pick", r"D:\a b\c.jpg", r"C:\"].map(String::from);

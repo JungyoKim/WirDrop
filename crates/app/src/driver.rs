@@ -42,7 +42,8 @@ impl Drop for Adapters {
     }
 }
 
-fn adapters() -> io::Result<Adapters> {
+/// only가 있으면 그 어댑터(제조사, 제품)만.
+fn adapters(only: Option<(u16, u16)>) -> io::Result<Adapters> {
     // SAFETY: 여기서 만든 목록에 대한 SetupAPI 호출이고, 버퍼는 지역 변수입니다.
     unsafe {
         let set = SetupDiGetClassDevsW(None, w!("USB"), None, DIGCF_PRESENT | DIGCF_ALLCLASSES)?;
@@ -63,6 +64,7 @@ fn adapters() -> io::Result<Adapters> {
             // 복합 장치의 인터페이스(…&MI_00)가 아닌 장치 자체.
             let ours = crate::win::ADAPTERS
                 .iter()
+                .filter(|(vid, pid, _)| only.is_none_or(|one| one == (*vid, *pid)))
                 .any(|(vid, pid, _)| id.starts_with(&format!(r"USB\VID_{vid:04X}&PID_{pid:04X}\")));
             if ours {
                 found.devices.push((data, id));
@@ -124,7 +126,7 @@ fn bound(set: HDEVINFO, data: &SP_DEVINFO_DATA) -> bool {
 
 /// 지원 어댑터가 꽂혀 있지만 아직 WinUSB가 아닙니다. 권한이 필요 없습니다.
 pub fn needs_binding() -> bool {
-    adapters().is_ok_and(|a| a.devices.iter().any(|(data, _)| !bound(a.set, data)))
+    adapters(None).is_ok_and(|a| a.devices.iter().any(|(data, _)| !bound(a.set, data)))
 }
 
 /// RTL8912AU 어댑터(ipTIME BE6500UA)는 꽂을 때마다 먼저 Realtek 드라이버 설치 파일을 담은 가상
@@ -207,8 +209,8 @@ pub fn eject_driver_cd() -> usize {
 }
 
 /// 어댑터마다 WirDrop이 무엇을 할지 아무것도 바꾸지 않고 적습니다 (setup.log).
-pub fn probe() -> io::Result<()> {
-    let a = adapters()?;
+pub fn probe(only: Option<(u16, u16)>) -> io::Result<()> {
+    let a = adapters(only)?;
     for (data, id) in &a.devices {
         let mut data = *data;
         tracing::info!(
@@ -232,9 +234,10 @@ pub fn probe() -> io::Result<()> {
     Ok(())
 }
 
-/// 꽂혀 있는 지원 어댑터가 WinUSB가 아니면 WinUSB로 바꿉니다. 바꾼 수를 돌려줍니다.
-pub fn bind() -> io::Result<usize> {
-    let a = adapters()?;
+/// 꽂혀 있는 지원 어댑터가 WinUSB가 아니면 WinUSB로 바꿉니다 (only가 있으면 그 어댑터만). 바꾼 수를
+/// 돌려줍니다.
+pub fn bind(only: Option<(u16, u16)>) -> io::Result<usize> {
+    let a = adapters(only)?;
     let mut changed = 0;
     for (data, id) in &a.devices {
         if bound(a.set, data) {
@@ -351,8 +354,8 @@ unsafe fn interface(set: HDEVINFO, data: &SP_DEVINFO_DATA) -> io::Result<()> {
 
 /// 지원 어댑터마다 WinUSB를 뗍니다: 장치를 지웠다가 다시 찾게 해, Windows가 고른 드라이버가
 /// 붙습니다. 바꾼 수를 돌려줍니다.
-pub fn unbind() -> io::Result<usize> {
-    let a = adapters()?;
+pub fn unbind(only: Option<(u16, u16)>) -> io::Result<usize> {
+    let a = adapters(only)?;
     let mut changed = 0;
     for (data, id) in &a.devices {
         if !property(a.set, data, SPDRP_SERVICE).eq_ignore_ascii_case("WinUSB") {
