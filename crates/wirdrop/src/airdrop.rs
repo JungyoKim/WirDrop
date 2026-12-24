@@ -110,10 +110,21 @@ impl Media {
 
 #[cfg(test)]
 mod tests {
-    use super::Media;
+    use super::{Media, PORT, pick_ports};
 
     fn json(media: Media) -> serde_json::Value {
         serde_json::from_slice(&media.capabilities()).expect("valid JSON")
+    }
+
+    #[test]
+    fn ports_skip_what_windows_reserved() {
+        assert_eq!(pick_ports(2, |_| true), [PORT, PORT + 1]);
+        // 8700-8799가 예약된 PC.
+        assert_eq!(pick_ports(2, |p| !(8700..8800).contains(&p)), [8871, 8872]);
+        // 가운데 하나만 막힌 PC.
+        assert_eq!(pick_ports(2, |p| p != PORT), [PORT + 1, PORT + 2]);
+        assert_eq!(pick_ports(2, |_| false), [PORT, PORT + 1]);
+        assert!(pick_ports(0, |_| true).is_empty());
     }
 
     #[test]
@@ -157,7 +168,30 @@ impl Receiving {
 impl Drop for Receiving {
     fn drop(&mut self) {
         self.task.abort();
+        // 연결마다 따로 도는 일도: 두면 듣는 사람 없이 계속 받아, 아무 알림 없이 파일만 생깁니다.
+        self.canceller.cancel_all();
     }
+}
+
+/// 받는 쪽 count개가 쓸 TCP 포트. [PORT]부터 쓰되 열 수 없는 포트는 건너뜁니다: Hyper-V, WSL, Docker가
+/// 있는 PC에서 Windows는 부팅할 때마다 포트를 100개씩 아무 데나 예약해 두고 (오류 10013), 거기에 걸리면
+/// 다시 부팅할 때까지 열 수 없습니다. 상대는 mDNS가 알리는 포트로 옵니다.
+pub fn free_ports(count: usize) -> Vec<u16> {
+    pick_ports(count, |port| std::net::TcpListener::bind((std::net::Ipv6Addr::UNSPECIFIED, port)).is_ok())
+}
+
+fn pick_ports(count: usize, open: impl Fn(u16) -> bool) -> Vec<u16> {
+    // 예약은 100개 묶음이라, 막히면 다음 묶음으로 멀리 뜁니다.
+    let mut ports: Vec<u16> = (0..40)
+        .flat_map(|block| (0..16).map(move |i| PORT + 100 * block + i))
+        .filter(|&port| open(port))
+        .take(count)
+        .collect();
+    // 하나도 못 찾으면 원래 자리로: 여는 쪽의 오류가 까닭을 말해 줍니다.
+    while ports.len() < count {
+        ports.push(PORT + ports.len() as u16);
+    }
+    ports
 }
 
 /// PC의 Apple ID들 가운데 이 받는 쪽의 자리.
@@ -208,7 +242,11 @@ pub async fn receive_as(
 ) -> io::Result<(Receiving, mpsc::Receiver<ReceiverEvent>)> {
     crate::init_tls();
     let destination = destination.into();
-    tokio::fs::create_dir_all(&destination).await?;
+    // 저장 폴더에 지금 닿지 않아도 (뽑아 둔 드라이브, 네트워크 드라이브) 받기는 엽니다: 올릴 때마다 다시
+    // 만들어 보고, 안 되면 그 받기만 까닭과 함께 실패합니다.
+    if let Err(e) = tokio::fs::create_dir_all(&destination).await {
+        tracing::warn!("the folder for received files isn't there now ({}): {e}", destination.display());
+    }
     let mut options = Options::new(receiver_config(identity, profile, seat), destination);
     options.ids = seat.ids.clone();
     let (receiver, events) = Receiver::bind(interface.socket_addr(seat.port), identity.tls(), options).await?;
@@ -259,6 +297,8 @@ pub fn sender_config(profile: &Profile, account: Account) -> SenderConfig {
     let mut config = SenderConfig::new(profile.name.clone(), profile.service_id.clone());
     config.model_name = profile.model.clone();
     config.account = account;
+    // 받는 쪽의 질문은 1분 떠 있습니다 (WirDrop도 iPhone도): 그 전에 포기하지 않습니다.
+    config.ask_timeout = ASK_TIMEOUT + Duration::from_secs(5);
     config
 }
 

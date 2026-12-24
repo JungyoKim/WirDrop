@@ -9,6 +9,8 @@ mod updates;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::io::AsyncWriteExt;
@@ -178,6 +180,8 @@ pub struct Hub {
     contacts_run: Option<Instant>,
     /// appleid --refresh를 마지막으로 돌린 때.
     renew_run: Option<Instant>,
+    /// 그 갱신이 아직 돌고 있습니다: 겹쳐 돌리면 인증서를 두 번 받습니다.
+    renewing: Arc<AtomicBool>,
     /// 암호는 지났지만 AirDrop 인증서는 아직인 로그인들, 그리고 그 뒤 갱신이 마저 받으려 한 횟수.
     pending_signins: HashMap<PathBuf, u32>,
     /// 로그인이 진행 중입니다.
@@ -230,6 +234,7 @@ pub async fn run(events: UnboundedSender<HubEvent>, mut rx: UnboundedReceiver<Hu
         exiting: false,
         contacts_run: None,
         renew_run: None,
+        renewing: Arc::default(),
         pending_signins: HashMap::new(),
         signing_in: false,
         search: None,
@@ -503,9 +508,11 @@ impl Hub {
                     self.failed_at = None;
                     self.flush_jobs();
                 }
+                if matches!(phase, Phase::Starting | Phase::Failed) {
+                    self.session_over("connection lost");
+                }
                 if phase == Phase::Failed {
                     self.failed_at = Some(Instant::now());
-                    self.targets.clear();
                 }
                 self.phase = phase;
                 self.push();
@@ -563,7 +570,15 @@ impl Hub {
                     if let Some(c) = &self.cards {
                         c.link(rid, &sender, url);
                     }
+                } else if let Some(c) = &self.cards {
+                    // 웹 주소가 아닌 링크(tel:, 앱의 것)는 열지 않고 보여만 줍니다. 물어보던 카드를 그대로
+                    // 두면 닫을 수도 없고 다음 요청을 가립니다.
+                    match urls.first() {
+                        Some(url) => c.link_text(rid, &sender, url),
+                        None => c.remove(&format!("recv-{rid}")),
+                    }
                 }
+                self.push();
             }
             Msg::SendUpdate { job, state } if from_engine => self.job_update(job, state),
             Msg::Wake => self.wake(),
@@ -578,6 +593,31 @@ impl Hub {
             }
             Msg::Exit => self.exit(),
             other => tracing::debug!("ignoring {other:?} from client {id}"),
+        }
+    }
+
+    /// 엔진의 링크가 끝났거나 새로 시작합니다. 거기서 돌던 보내기와 받기는 함께 사라졌고 엔진은 더
+    /// 알리지 않으므로 여기서 끝냅니다. 두면 카드가 "보내는 중"인 채 남고 ■도 듣지 않으며, 바쁜
+    /// 것으로 보여 업데이트도 들어오지 않습니다. 엔진에 아직 넘기지 않은 보내기는 그대로 기다립니다.
+    fn session_over(&mut self, reason: &str) {
+        self.targets.clear();
+        let lost: Vec<u64> = self
+            .jobs
+            .iter()
+            .filter(|(_, j)| !j.state.is_final() && j.state != SendState::Queued)
+            .map(|(job, _)| *job)
+            .collect();
+        for job in lost {
+            self.job_update(job, SendState::Failed { reason: reason.into() });
+        }
+        for (id, ask) in std::mem::take(&mut self.asks) {
+            self.open_when_done.remove(&id);
+            let Some(c) = &self.cards else { continue };
+            if ask.asked.is_some() {
+                c.remove(&format!("recv-{id}"));
+            } else {
+                c.receive_failed(id, Some(&ask.info), &ask.info.sender, reason);
+            }
         }
     }
 
@@ -624,6 +664,7 @@ impl Hub {
                         Ok(()) => tracing::info!("signed out of the Apple ID in {}", root.display()),
                         Err(e) => tracing::warn!("can't remove {}: {e}", root.display()),
                     }
+                    self.pending_signins.remove(&root);
                     reconfigure = true;
                 }
             }
@@ -767,6 +808,7 @@ impl Hub {
                     sender: a.info.sender.clone(),
                     model: a.info.model.clone(),
                     what: text::describe(&a.info.files),
+                    apple_id: a.info.apple_id,
                 })
                 .collect(),
             receiving: self.asks.values().filter(|a| a.card.is_some()).map(|a| a.info.sender.clone()).collect(),

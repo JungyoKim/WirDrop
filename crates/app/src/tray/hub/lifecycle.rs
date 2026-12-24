@@ -72,17 +72,7 @@ impl Hub {
         self.engine = None;
         self.launched = None;
         self.peers = 0;
-        self.targets.clear();
-        for (job, j) in self.jobs.iter_mut() {
-            if !j.state.is_final() && j.state != SendState::Queued {
-                j.state = SendState::Failed {
-                    reason: text::ENGINE_STOPPED.into(),
-                };
-                if let Some(c) = &self.cards {
-                    c.send_state(*job, &j.target.name, &j.files, &j.state, None, "");
-                }
-            }
-        }
+        self.session_over(text::ENGINE_STOPPED);
         self.phase = if self.adapter.is_some() { Phase::Failed } else { Phase::NoAdapter };
         self.failed_at = Some(Instant::now());
         // 어댑터가 꽂혀 있는 동안 on_tick이 다시 띄웁니다.
@@ -121,6 +111,8 @@ impl Hub {
         self.check_devices();
         if self.phase == Phase::Launching && self.launched.is_some_and(|t| t.elapsed() > LAUNCH_FOR) {
             self.phase = Phase::Failed;
+            // 아래에서 다시 해 보도록: 다른 Windows 사용자의 엔진이 돌고 있었으면 끝난 뒤에 됩니다.
+            self.failed_at = Some(Instant::now());
             tracing::warn!("the engine didn't start in time");
             self.push();
         }
@@ -175,7 +167,12 @@ impl Hub {
             self.retries = 0;
             // 어댑터를 꽂는 것은 WirDrop을 쓰겠다는 뜻입니다.
             self.declined = false;
-            if self.engine.is_some() && self.phase != Phase::Ready {
+            if self.engine.is_some() && self.phase != Phase::Ready && crate::driver::needs_binding() {
+                // 처음 꽂은 어댑터라 WinUSB로 바꿔야 하는데, 그것은 엔진을 띄울 때 (UAC를 거쳐) 합니다:
+                // 엔진을 내리면 on_tick이 곧 다시 띄웁니다.
+                tracing::info!("the new adapter isn't on WinUSB yet: starting the engine again");
+                self.to_engine(Msg::Shutdown);
+            } else if self.engine.is_some() && self.phase != Phase::Ready {
                 self.to_engine(Msg::Reconnect);
             } else {
                 self.launched = None;

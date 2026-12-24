@@ -9,13 +9,22 @@
 //! 등록하면 Windows가 받아 주므로 (COM 서버가 실행 파일 활성화라서) 인증서를 만들거나 신뢰하거나
 //! 어디에 두지 않습니다.
 use std::io;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
-use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Security::{
+    DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY,
+    TOKEN_DUPLICATE, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TokenElevation, TokenElevationType, TokenElevationTypeFull, TokenPrimary,
+};
+use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
+use windows::Win32::System::Threading::{
+    CREATE_PROCESS_LOGON_FLAGS, CREATE_UNICODE_ENVIRONMENT, CreateProcessWithTokenW, GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcess,
+    OpenProcessToken, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW, WaitForSingleObject,
+};
 use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
-use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId, SW_HIDE};
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use crate::win::hidden;
 
@@ -51,6 +60,115 @@ pub fn run_elevated(args: &str, wait: bool) -> io::Result<u32> {
         }
         Ok(code)
     }
+}
+
+/// 이 프로세스가 UAC로 관리자 권한을 얻어 돌고 있으면, 같은 인자로 탐색기와 같은 (일반) 권한의
+/// WirDrop을 띄우고 true. 그러면 이 프로세스는 할 일이 없습니다.
+///
+/// 관리자 권한의 트레이는 제 일을 못 합니다: 일반 권한인 탐색기 메뉴가 그 파이프를 열지 못해 AirDrop을
+/// 눌러도 아무 일도 없고, 받은 파일도 관리자 권한의 앱으로 열게 됩니다.
+pub fn run_as_shell_user(args: &[String]) -> io::Result<bool> {
+    match shell_token()? {
+        Some(token) => spawn_as(&token, args).map(|()| true),
+        None => Ok(false),
+    }
+}
+
+/// 우리가 UAC로 권한을 얻었고 셸(탐색기)은 그렇지 않으면 셸의 토큰. UAC를 끈 PC나 기본 Administrator
+/// 계정에서는 모두 같은 권한이라 None입니다.
+fn shell_token() -> io::Result<Option<OwnedHandle>> {
+    // SAFETY: 받은 핸들은 모두 OwnedHandle이 닫습니다.
+    unsafe {
+        let mut own = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut own)?;
+        let own = OwnedHandle::from_raw_handle(own.0);
+        if token_number(&own, TokenElevationType)? != TokenElevationTypeFull.0 as u32 {
+            return Ok(None);
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetShellWindow(), Some(&mut pid));
+        if pid == 0 {
+            return Ok(None);
+        }
+        let shell = OwnedHandle::from_raw_handle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)?.0);
+        let mut token = HANDLE::default();
+        OpenProcessToken(HANDLE(shell.as_raw_handle()), TOKEN_QUERY | TOKEN_DUPLICATE, &mut token)?;
+        let token = OwnedHandle::from_raw_handle(token.0);
+        // 셸도 관리자 권한이면 다시 띄워도 마찬가지입니다 (끝없이 되풀이하게 됩니다).
+        if token_number(&token, TokenElevation)? != 0 {
+            return Ok(None);
+        }
+        let mut primary = HANDLE::default();
+        DuplicateTokenEx(
+            HANDLE(token.as_raw_handle()),
+            TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID,
+            None,
+            SecurityImpersonation,
+            TokenPrimary,
+            &mut primary,
+        )?;
+        Ok(Some(OwnedHandle::from_raw_handle(primary.0)))
+    }
+}
+
+/// 토큰의 숫자 하나짜리 정보.
+fn token_number(token: &OwnedHandle, what: TOKEN_INFORMATION_CLASS) -> io::Result<u32> {
+    let (mut value, mut len) = (0u32, 0);
+    // SAFETY: 크기를 준 4바이트 출력 값.
+    unsafe {
+        GetTokenInformation(
+            HANDLE(token.as_raw_handle()),
+            what,
+            Some((&raw mut value).cast()),
+            size_of::<u32>() as u32,
+            &mut len,
+        )?
+    };
+    Ok(value)
+}
+
+/// Windows 프로그램이 다시 나눠 읽을 명령줄. 경로에는 따옴표가 없지만 역슬래시로 끝날 수는 있고("C:\"),
+/// 그러면 닫는 따옴표가 글자가 되므로 두 번 씁니다.
+fn command_line(exe: &str, args: &[String]) -> String {
+    let quoted = |s: &str| format!("\"{s}{}\"", "\\".repeat(s.len() - s.trim_end_matches('\\').len()));
+    std::iter::once(exe)
+        .chain(args.iter().map(String::as_str))
+        .map(quoted)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 이 WirDrop.exe를 token의 사용자로, 그 사용자의 환경 변수와 함께 띄웁니다.
+fn spawn_as(token: &OwnedHandle, args: &[String]) -> io::Result<()> {
+    let exe = HSTRING::from(crate::paths::exe().as_os_str());
+    let mut command: Vec<u16> = command_line(&exe.to_string_lossy(), args).encode_utf16().chain(Some(0)).collect();
+    let token = HANDLE(token.as_raw_handle());
+    // SAFETY: 문자열과 환경 블록은 호출보다 오래 살고, 받은 핸들과 블록은 한 번씩 놓습니다.
+    unsafe {
+        let mut env = std::ptr::null_mut();
+        CreateEnvironmentBlock(&mut env, Some(token), false)?;
+        let startup = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            ..Default::default()
+        };
+        let mut started = PROCESS_INFORMATION::default();
+        let result = CreateProcessWithTokenW(
+            token,
+            CREATE_PROCESS_LOGON_FLAGS(0),
+            &exe,
+            Some(PWSTR(command.as_mut_ptr())),
+            CREATE_UNICODE_ENVIRONMENT,
+            Some(env),
+            PCWSTR::null(),
+            &startup,
+            &mut started,
+        );
+        let _ = DestroyEnvironmentBlock(env);
+        result?;
+        let _ = CloseHandle(started.hProcess);
+        let _ = CloseHandle(started.hThread);
+    }
+    Ok(())
 }
 
 /// 엔진을 관리자 권한으로 띄웁니다. 사용자가 창에 답하면 돌아옵니다.
@@ -205,4 +323,14 @@ pub fn set_autostart(on: bool) -> io::Result<()> {
         let _ = key.remove_value("WirDrop");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn arguments_survive_the_command_line() {
+        let args = ["--pick", r"D:\a b\c.jpg", r"C:\"].map(String::from);
+        let line = super::command_line(r"C:\Program Files\WirDrop\WirDrop.exe", &args);
+        assert_eq!(line, r#""C:\Program Files\WirDrop\WirDrop.exe" "--pick" "D:\a b\c.jpg" "C:\\""#);
+    }
 }

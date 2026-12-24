@@ -419,6 +419,9 @@ impl Connection {
                     }
                 }
                 self.events.push_back(Event::SetTimer(None));
+                // Out of `step`'s `Closed` placeholder, or `close` would queue nothing and the
+                // driver would hold the connection until its idle timeout (owly #157).
+                self.state = State::Draining(decoder);
                 self.close();
                 true
             }

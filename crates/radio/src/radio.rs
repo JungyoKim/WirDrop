@@ -640,12 +640,18 @@ impl Radio {
                 i as u8 + 1
             }
             None => {
-                // 빈 자리, 없으면 가장 오래 들리지 않은 상대의 자리.
+                // 빈 자리, 없으면 가장 오래 들리지 않은 상대의 자리. 방송만 들린 기기는 한참 조용한 자리만
+                // 가져갑니다: 기기가 열일곱을 넘는 곳에서는 서로 밀어내다가, 다른 채널에 잠깐 다녀오는
+                // 전송 중인 폰의 자리와 Block Ack 합의까지 지웠습니다.
                 let i = p
                     .slots
                     .iter()
                     .position(Option::is_none)
                     .unwrap_or_else(|| (0..PEER_SLOTS).min_by_key(|&i| p.slots[i].map(|(_, t)| t)).unwrap_or(0));
+                let quiet = p.slots[i].is_none_or(|(_, t)| now - t > std::time::Duration::from_secs(10));
+                if awdl_broadcast && !quiet {
+                    return;
+                }
                 let macid = i as u8 + 1;
                 for e in 0..p.ba.len() {
                     if let Some((m, tid, _, _)) = p.ba[e].filter(|b| b.0 == macid) {

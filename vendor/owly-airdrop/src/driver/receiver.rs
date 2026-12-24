@@ -212,6 +212,15 @@ pub struct Canceller {
 }
 
 impl Canceller {
+    /// Ends every connection, as [Canceller::cancel] does. No events follow.
+    pub fn cancel_all(&self) {
+        for (_, slot) in self.slots.lock().unwrap().held.drain() {
+            if let Some(abort) = slot.abort {
+                abort.abort();
+            }
+        }
+    }
+
     /// Ends the connection that carries request id, as it is: a prompt goes unanswered, an
     /// upload stops (and what it had written goes with its staging). No event follows. False
     /// when there's no such connection (it's over).
@@ -372,8 +381,20 @@ impl Task {
                         // Flushed: tokio-rustls may hold a record back
                         // when the socket is busy, and the peer would wait
                         // on it for good.
-                        tls.write_all(&bytes).await?;
-                        tls.flush().await?;
+                        let sent = match tls.write_all(&bytes).await {
+                            Ok(()) => tls.flush().await,
+                            e => e,
+                        };
+                        if let Err(e) = sent {
+                            // Gone before our answer reached it: whoever accepted has to hear.
+                            if accepted_idle {
+                                let _ = self.events.send(ReceiverEvent::Withdrawn { id }).await;
+                            }
+                            if staging.is_some() {
+                                let _ = self.events.send(ReceiverEvent::Failed { id, reason: e.to_string() }).await;
+                            }
+                            return Err(e);
+                        }
                     }
                     Event::SetTimer(after) => timer = after.map(|d| Instant::now() + d),
                     Event::Discovered(request) => {
@@ -567,6 +588,9 @@ impl Task {
                     }
                     accepted_idle = reply == Answer::Accept;
                     conn.answer(reply);
+                    // The prompt's time doesn't count: the sender gets the whole idle time for its
+                    // `/Upload` (owly #113).
+                    idle = Instant::now() + IDLE_TIMEOUT;
                 }
             }
         }

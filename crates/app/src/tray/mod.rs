@@ -172,6 +172,11 @@ thread_local! {
 /// 모드 없는 WirDrop.exe, 또는 --pick FILE...: 트레이 앱. 파일을 주면 보낼 기기를 고르게 합니다. 두
 /// 번째 실행은 첫 실행에 요청을 넘깁니다.
 pub fn main(args: &[String]) -> io::Result<()> {
+    // 설치 프로그램을 "관리자 권한으로 실행"했거나 관리자 터미널에서 띄웠습니다: 일반 권한으로 다시 띄웁니다.
+    let dropped = crate::elevate::run_as_shell_user(args);
+    if let Ok(true) = dropped {
+        return Ok(());
+    }
     let quiet = args.iter().any(|a| a == "--autostart");
     let pick: Option<Vec<std::path::PathBuf>> =
         (args.first().map(String::as_str) == Some("--pick")).then(|| args[1..].iter().map(std::path::PathBuf::from).collect());
@@ -199,6 +204,9 @@ pub fn main(args: &[String]) -> io::Result<()> {
         let _ = mutex;
     }
     crate::paths::init_log("tray");
+    if let Err(e) = dropped {
+        tracing::warn!("running with administrator rights, so the Explorer menu can't reach this WirDrop: {e}");
+    }
     crate::win::prefer_power_saving_gpu();
     // SAFETY: 이 프로세스의 COM: tokio 스레드의 WinRT 호출용 MTA, 여기는 STA.
     unsafe {
@@ -419,11 +427,13 @@ fn on_pick() {
             rename(&view);
             continue;
         }
-        if let Some(i) = key.strip_prefix("share:").and_then(|i| i.parse::<usize>().ok()) {
+        if let Some(name) = key.strip_prefix("share:") {
+            // 줄 번호가 아니라 이름으로: 누른 순간과 여기 사이에 기기가 오가면 번호는 다른 기기의
+            // 것이 됩니다. 그사이 사라진 기기는 엔진이 이름으로 다시 찾습니다.
             let chosen = CTX.with_borrow_mut(|c| {
                 let share = c.as_mut()?.share.take()?;
-                let d = share.devices.get(i)?.clone();
-                Some(MenuCmd::SendTo(TargetRef { id: d.id, name: d.name }, share.files))
+                let id = share.devices.iter().find(|d| d.name == name).and_then(|d| d.id.clone());
+                Some(MenuCmd::SendTo(TargetRef { id, name: name.into() }, share.files))
             });
             if let Some(cmd) = chosen {
                 send(HubEvent::Menu(cmd));

@@ -59,7 +59,7 @@ impl Cards {
         });
     }
 
-    /// 받기 요청을 묻습니다. 답할 때까지 떠 있습니다.
+    /// 받기 요청을 묻습니다. 답할 때까지 떠 있습니다. "항상 수락"은 Apple ID를 증명한 사람에게만 있습니다.
     pub fn ask(&self, req: &IncomingInfo) {
         let id = req.id;
         let what = describe(&req.files);
@@ -69,6 +69,11 @@ impl Cards {
         } else {
             names(&req.files)
         };
+        let mut buttons = vec![Button::new(t!("거절", "Decline"), &format!("decline:{id}"), false)];
+        if req.apple_id {
+            buttons.push(Button::new(t!("항상 수락", "Always Accept"), &format!("always:{id}"), false));
+        }
+        buttons.push(Button::new(t!("수락", "Accept"), &format!("accept:{id}"), true));
         self.show(Card {
             tag: format!("recv-{id}"),
             kind: Kind::Ask,
@@ -78,11 +83,7 @@ impl Cards {
             detail: format!("{}.", wants_to_share(&what)),
             status,
             brief: req.sender.clone(),
-            buttons: vec![
-                Button::new(t!("거절", "Decline"), &format!("decline:{id}"), false),
-                Button::new(t!("항상 수락", "Always Accept"), &format!("always:{id}"), false),
-                Button::new(t!("수락", "Accept"), &format!("accept:{id}"), true),
-            ],
+            buttons,
             ..Card::default()
         });
     }
@@ -202,6 +203,19 @@ impl Cards {
             detail: body.into(),
             brief: title.into(),
             buttons: button_row(buttons),
+            ..Card::default()
+        });
+    }
+
+    /// 웹 주소가 아닌 링크를 받았습니다: 여는 버튼 없이 보여만 줍니다.
+    pub fn link_text(&self, id: u64, sender: &str, url: &str) {
+        self.show(Card {
+            tag: format!("recv-{id}"),
+            kind: Kind::Result,
+            glyph: Some(Glyph::Link),
+            title: tf!("{sender}에서 링크를 받았습니다", "Link from {sender}"),
+            detail: url.chars().take(200).collect(),
+            brief: t!("링크", "Link").into(),
             ..Card::default()
         });
     }

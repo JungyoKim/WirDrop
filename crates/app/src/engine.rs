@@ -40,6 +40,21 @@ struct Inbox {
     taking: HashMap<u64, Instant>,
 }
 
+impl Inbox {
+    /// 받는 쪽을 닫기 전에: 묻던 것은 거두고, 받던 것은 끊겼다고 트레이에 알립니다. 닫힌 받는 쪽은 더
+    /// 알리지 않으므로, 안 그러면 카드가 끝없이 떠 있고 업데이트도 기다립니다.
+    async fn abandon(&mut self, pipe: &mut Pipe) -> io::Result<()> {
+        for (id, _) in self.asked.drain() {
+            pipe.send(&Msg::Withdrawn { id }).await?;
+        }
+        for (id, _) in self.taking.drain() {
+            let reason = "connection lost".to_string();
+            pipe.send(&Msg::ReceiveFailed { id, reason }).await?;
+        }
+        Ok(())
+    }
+}
+
 pub fn main() -> io::Result<()> {
     crate::paths::init_log("engine");
     wirdrop::init_tls();
@@ -231,7 +246,10 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
         "following a peer's other channel: {}",
         if link_cfg.tuning.follow_channels { "on" } else { "off" }
     );
-    let ports: Vec<u16> = (0..members.len() as u16).map(|i| airdrop::PORT + i).collect();
+    let ports = airdrop::free_ports(members.len());
+    if ports[0] != airdrop::PORT {
+        tracing::warn!("TCP port {} isn't free here: receiving on {ports:?}", airdrop::PORT);
+    }
     // netsh는 1초 가까이 걸리니, 더 오래 걸리는 어댑터와 나란히 합니다.
     let rules = if firewall.as_ref().is_some_and(|(p, _)| *p == ports) {
         None
@@ -255,9 +273,14 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
         }
     };
     if let Some(rules) = rules {
-        *firewall = Some((ports, rules.await.map_err(io::Error::other)??));
+        // 규칙을 못 만들어도 (방화벽 서비스를 끈 PC에서는 netsh가 실패하고 규칙도 필요 없습니다)
+        // 보내기는 됩니다.
+        match rules.await.map_err(io::Error::other)? {
+            Ok(rules) => *firewall = Some((ports.clone(), rules)),
+            Err(e) => tracing::warn!("no firewall rules, so iPhones may not reach this PC: {e}"),
+        }
     }
-    let mut receiving = start_receiving(&link, &members, &household, cfg).await?;
+    let mut receiving = start_receiving(&link, &members, &household, cfg, &ports).await?;
     status(pipe, Phase::Ready, "").await?;
     tracing::info!(
         "ready as {} (Apple IDs: {}, media taken as is: HEVC {}, HEIF {})",
@@ -292,6 +315,9 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
     // mDNS 알림 없이 다시 띄웁니다.
     let mut heard: HashMap<MacAddr, Instant> = HashMap::new();
     let mut hidden: HashMap<String, Target> = HashMap::new();
+    // 설정이나 Apple ID가 바뀌어 받는 쪽을 새로 열거나 링크를 다시 시작해야 합니다. 주고받는 것이
+    // 끝난 뒤에 합니다: 바로 하면 그 전송이 끊깁니다.
+    let (mut reopen_due, mut restart_due) = (false, false);
 
     loop {
         tokio::select! {
@@ -303,8 +329,7 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
                     Msg::Config { cfg: c } => {
                         if c.apple_ids != cfg.apple_ids {
                             // 로그인이나 로그아웃: 지금 있는 Apple ID로 다시 시작합니다.
-                            *cfg = c;
-                            return Ok(End::Restart);
+                            restart_due = true;
                         }
                         let restart = c.name != cfg.name
                             || c.save_dir != cfg.save_dir
@@ -319,7 +344,7 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
                                 m.profile.media = Media { hevc: cfg.hevc, heif: cfg.heif };
                                 m.profile.model = model(cfg);
                             }
-                            reopen(&mut receiving, &mut discovery, &link, &members, &household, cfg).await?;
+                            reopen_due = true;
                         }
                     }
                     Msg::Answer { id, accept } => match inbox.asked.remove(&id) {
@@ -356,6 +381,7 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
                         }
                     }
                     Msg::CancelReceive { id } => {
+                        inbox.taking.remove(&id);
                         let stopped = receiving.as_ref().is_some_and(|r| r.running.iter().any(|x| x.cancel(id)));
                         tracing::info!("request {id}: receiving cancelled ({})", if stopped { "stopped" } else { "already over" });
                     }
@@ -395,9 +421,14 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
             changed = resets.changed(), if resets_live => {
                 if changed.is_err() {
                     resets_live = false;
-                } else if let Err(e) = reopen(&mut receiving, &mut discovery, &link, &members, &household, cfg).await {
-                    tracing::warn!("listening on awdl0 again after its IPv6 reset failed ({e}): restarting the link");
-                    return Ok(End::Restart);
+                } else {
+                    // 연결은 옛 주소와 함께 이미 끊겼습니다.
+                    inbox.abandon(pipe).await?;
+                    if let Err(e) = reopen(&mut receiving, &mut discovery, &link, &members, &household, cfg, &ports).await {
+                        tracing::warn!("listening on awdl0 again after its IPv6 reset failed ({e}): restarting the link");
+                        return Ok(End::Restart);
+                    }
+                    reopen_due = false;
                 }
             }
             changed = peers.changed() => {
@@ -425,6 +456,14 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
                 if let Some(why) = link.check() {
                     return Err(io::Error::other(why));
                 }
+                if restart_due && running.is_empty() && pending.is_empty() && inbox.taking.is_empty() {
+                    return Ok(End::Restart);
+                }
+                if reopen_due && inbox.taking.is_empty() {
+                    reopen_due = false;
+                    inbox.abandon(pipe).await?;
+                    reopen(&mut receiving, &mut discovery, &link, &members, &household, cfg, &ports).await?;
+                }
                 let now = Instant::now();
                 let present: Vec<MacAddr> = peers.borrow().iter().map(|p| p.mac).collect();
                 for mac in &present {
@@ -451,9 +490,7 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
                 }
                 if now.duration_since(contacts_checked) > Duration::from_secs(30) {
                     contacts_checked = now;
-                    if renewed(&mut members) {
-                        return Ok(End::Restart);
-                    }
+                    restart_due |= renewed(&mut members);
                 }
                 let (expired, waiting): (Vec<Pending>, Vec<Pending>) = pending.drain(..).partition(|p| p.deadline <= now);
                 pending = waiting;
@@ -475,7 +512,7 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
     }
 }
 
-async fn start_receiving(link: &Link, members: &[Member], household: &[Account], cfg: &EngineConfig) -> io::Result<Option<Receivers>> {
+async fn start_receiving(link: &Link, members: &[Member], household: &[Account], cfg: &EngineConfig, ports: &[u16]) -> io::Result<Option<Receivers>> {
     if !cfg.receive {
         return Ok(None);
     }
@@ -485,11 +522,11 @@ async fn start_receiving(link: &Link, members: &[Member], household: &[Account],
     let mut running = Vec::new();
     // id 카운터는 모두 하나를 씁니다: 트레이는 요청을 id만으로 구별합니다.
     let ids = Arc::new(std::sync::atomic::AtomicU64::new(1));
-    for (i, m) in members.iter().enumerate() {
+    for (i, (m, &port)) in members.iter().zip(ports).enumerate() {
         let seat = Seat {
             household: household.to_vec(),
             answers_strangers: cfg.everyone && i == 0,
-            port: airdrop::PORT + i as u16,
+            port,
             ids: ids.clone(),
         };
         let (receiving, mut rx) = airdrop::receive_as(link.interface(), &m.identity, &m.profile, &cfg.save_dir, &seat).await?;
@@ -515,9 +552,10 @@ async fn reopen(
     members: &[Member],
     household: &[Account],
     cfg: &EngineConfig,
+    ports: &[u16],
 ) -> io::Result<()> {
     drop(receiving.take());
-    *receiving = start_receiving(link, members, household, cfg).await?;
+    *receiving = start_receiving(link, members, household, cfg, ports).await?;
     if let Some(waking) = discovery.as_ref().map(Discovery::waking) {
         drop(discovery.take());
         *discovery = Some(start_discovery(link, members, waking).await?);
@@ -775,7 +813,6 @@ async fn on_receiver_event(pipe: &mut Pipe, event: ReceiverEvent, member: usize,
             let ask = &r.ask;
             // 증명된 Apple ID(Apple이 서명한 기록과 같은 계정의 TLS 인증서)만 보낸 사람을 말해
             // 줍니다. 그 밖에는 기록이 없을 때처럼 이름과 모델로만 압니다.
-            let record = ask.sender_record.as_deref().filter(|_| r.account.is_some());
             // 이 PC의 어느 Apple ID의 기기든 묻지 않고 받습니다. 사람마다 자기 Mac이 자기 기기의
             // 파일을 받는 것처럼.
             let is_own = household.iter().any(|a| a.own(r.account.as_deref()));
@@ -803,8 +840,8 @@ async fn on_receiver_event(pipe: &mut Pipe, event: ReceiverEvent, member: usize,
                 model: ask.sender_model_name.clone(),
                 files,
                 own: is_own,
-                apple_id: record.is_some(),
-                person: crate::record::person_key(record, &ask.sender_computer_name, &ask.sender_model_name),
+                apple_id: r.account.is_some(),
+                person: crate::record::person_key(r.account.as_deref(), &ask.sender_computer_name, &ask.sender_model_name),
                 icon: ask.file_icon.as_deref().and_then(|bytes| save_icon(r.id, bytes)),
             };
             tracing::info!(
@@ -819,6 +856,7 @@ async fn on_receiver_event(pipe: &mut Pipe, event: ReceiverEvent, member: usize,
         }
         ReceiverEvent::Withdrawn { id } => {
             inbox.asked.remove(&id);
+            inbox.taking.remove(&id);
             pipe.send(&Msg::Withdrawn { id }).await
         }
         ReceiverEvent::Received { id, paths } => {
@@ -834,7 +872,10 @@ async fn on_receiver_event(pipe: &mut Pipe, event: ReceiverEvent, member: usize,
             inbox.taking.remove(&id);
             pipe.send(&Msg::ReceiveFailed { id, reason }).await
         }
-        ReceiverEvent::Urls { id, urls } => pipe.send(&Msg::Urls { id, urls }).await,
+        ReceiverEvent::Urls { id, urls } => {
+            inbox.taking.remove(&id);
+            pipe.send(&Msg::Urls { id, urls }).await
+        }
         ReceiverEvent::Discovered { peer, request, account } => {
             let record = request.sender_record.as_deref();
             // owly의 받는 쪽이 정하는 대로 (apple_id::answering, DISC-4): 보낸 사람의 Apple ID인
@@ -853,7 +894,7 @@ async fn on_receiver_event(pipe: &mut Pipe, event: ReceiverEvent, member: usize,
                 request.sender_computer_name.as_deref().unwrap_or("-"),
                 request.sender_model_name.as_deref().unwrap_or("-"),
                 record.map_or(0, <[u8]>::len),
-                crate::record::person_key(record, "-", "-"),
+                crate::record::person_key(proven, "-", "-"),
                 if proven.is_some() { "proven" } else { "not proven" },
                 answer
             );

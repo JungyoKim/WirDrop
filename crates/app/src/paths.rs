@@ -187,10 +187,7 @@ pub fn init_log(role: &str) {
     let dir = data_dir().join("logs");
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join(format!("{role}.log"));
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 4 << 20) {
-        let _ = std::fs::rename(&path, dir.join(format!("{role}.old.log")));
-    }
-    let Some(file) = open_log(&path, role) else {
+    let Some(file) = LogFile::open(path, role) else {
         return;
     };
     let default = if role == "engine" {
@@ -212,18 +209,88 @@ pub fn init_log(role: &str) {
     tracing::info!("WirDrop {} {role} started (pid {})", env!("CARGO_PKG_VERSION"), std::process::id());
 }
 
+/// 로그가 이보다 커지면 <role>.old.log로 넘기고 새로 씁니다.
+const LOG_MAX: u64 = 4 << 20;
+
+/// [LOG_MAX]마다 넘어가는 로그 파일. 시작할 때만 넘기면 몇 주씩 켜 두는 PC에서 끝없이 커집니다.
+struct LogFile {
+    file: std::fs::File,
+    path: PathBuf,
+    size: u64,
+}
+
+impl LogFile {
+    fn open(path: PathBuf, role: &str) -> Option<LogFile> {
+        let (file, path) = open_log(&path, role)?;
+        let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+        Some(LogFile { file, path, size })
+    }
+
+    /// 다른 프로그램이 파일을 쥐고 있어 넘기지 못하면 이어서 쓰고, 다시 [LOG_MAX]만큼 쓴 뒤에 해
+    /// 봅니다.
+    fn roll(&mut self) {
+        self.size = 0;
+        if std::fs::rename(&self.path, self.path.with_extension("old.log")).is_ok()
+            && let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(&self.path)
+        {
+            self.file = file;
+        }
+    }
+}
+
+impl std::io::Write for LogFile {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.size > LOG_MAX {
+            self.roll();
+        }
+        let n = self.file.write(buf)?;
+        self.size += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
 /// 로그 파일을 엽니다. 로그온 직후에는 백신이나 앞선 WirDrop이 파일을 잠깐 쥐고 있어 열리지 않을 수
 /// 있는데, 거기서 그냥 포기하면 그 뒤로 아무것도 남지 않습니다. 그래서 잠깐씩 다시 열어 보고, 그래도
 /// 안 되면 이 프로세스만의 이름으로 엽니다.
-fn open_log(path: &Path, role: &str) -> Option<std::fs::File> {
+fn open_log(path: &Path, role: &str) -> Option<(std::fs::File, PathBuf)> {
     let open = |path: &Path| std::fs::OpenOptions::new().create(true).append(true).open(path);
     for attempt in 0..10 {
         match open(path) {
-            Ok(file) => return Some(file),
+            Ok(file) => return Some((file, path.to_path_buf())),
             Err(_) if attempt < 9 => std::thread::sleep(std::time::Duration::from_millis(100)),
             Err(_) => {}
         }
     }
     let mine = path.with_file_name(format!("{role}-{}.log", std::process::id()));
-    open(&mine).ok()
+    open(&mine).ok().map(|file| (file, mine))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    #[test]
+    fn a_long_running_log_rolls_over() {
+        let dir = std::env::temp_dir().join(format!("wirdrop-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut log = super::LogFile::open(dir.join("engine.log"), "engine").unwrap();
+        let line = [b'x'; 1024];
+        // 두 번 넘어갈 만큼.
+        for _ in 0..(10 << 10) {
+            log.write_all(&line).unwrap();
+        }
+        let size = |name: &str| std::fs::metadata(dir.join(name)).unwrap().len();
+        assert!(size("engine.log") <= super::LOG_MAX + 1024);
+        assert!(size("engine.old.log") > super::LOG_MAX && size("engine.old.log") <= super::LOG_MAX + 2048);
+        drop(log);
+        // 다시 열면 이어서 셉니다.
+        let log = super::LogFile::open(dir.join("engine.log"), "engine").unwrap();
+        assert_eq!(log.size, size("engine.log"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

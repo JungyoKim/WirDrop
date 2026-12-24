@@ -462,6 +462,8 @@ impl App {
             WM_DISPLAYCHANGE => {
                 if self.visible {
                     self.place();
+                    // 영역은 픽셀이라 배율이 바뀌면 옛 크기로 섬을 자릅니다.
+                    self.set_region(now, REST_MARGIN);
                     self.ask_thumbnails();
                 }
             }
@@ -605,6 +607,11 @@ impl App {
                 tracing::info!("island: GPU device lost; drawing again");
                 if self.gfx.renew().is_ok() {
                     let _ = self.scene.redraw(&self.gfx);
+                    // 카드를 띄우던 중이었으면 창과 윤곽만 있고 내용은 아직 없습니다: 새 장치로 마저
+                    // 띄웁니다. 아니면 빈 섬이 다음 카드까지 남습니다.
+                    if let Err(e) = self.try_reconcile(now) {
+                        tracing::warn!("island: {e}");
+                    }
                 }
             } else {
                 tracing::warn!("island: {e}");
@@ -654,6 +661,8 @@ impl App {
         }
         self.scene.prune(now);
         let Some((i, mode)) = self.choose(now) else {
+            // 전체 화면 앱을 기다리던 카드가 그사이 시간이 다 됐습니다: 기다릴 것이 없습니다.
+            self.retry_at = None;
             if self.up.take().is_some() {
                 let secs = self.scene.vanish(&self.gfx, now)?;
                 self.set_region(now, MOVING_MARGIN);

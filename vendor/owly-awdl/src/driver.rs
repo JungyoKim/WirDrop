@@ -36,6 +36,10 @@ const RETRY_US: u64 = 100_000;
 /// How soon to try again once the radio's queue was full.
 const RETRY_PAUSE: Duration = Duration::from_micros(500);
 const STATS_EVERY: Duration = Duration::from_secs(10);
+/// Packets in one [STATS_EVERY] that count as a transfer, and how many quiet ones go by between
+/// lines otherwise (ten minutes).
+const STATS_BUSY: u64 = 200;
+const STATS_IDLE: u32 = 60;
 /// At most this many frames, or host packets, already waiting are taken
 /// after the one that woke the node, before it looks at its timers again.
 const DRAIN: usize = 32;
@@ -170,6 +174,7 @@ where
                 tx: TxStats::default(),
                 timer: Time(1),
                 lateness: Lateness::default(),
+                stats_seen: (0, 0),
             }));
             if let Err(why) = result {
                 tracing::warn!("AWDL stopped: {why}");
@@ -254,6 +259,8 @@ struct Driver<A, N> {
     tx: TxStats,
     timer: Time,
     lateness: Lateness,
+    /// Packets counted at the last [STATS_EVERY], and how many of those passed without a line.
+    stats_seen: (u64, u32),
 }
 
 impl<A: Air, N: Netif> Driver<A, N> {
@@ -489,8 +496,17 @@ impl<A: Air, N: Netif> Driver<A, N> {
         });
     }
 
+    /// Every [STATS_EVERY] while packets move, and now and then while nothing does: idle lines
+    /// alone filled megabytes a day, and pushed the log of a real transfer out within hours.
     fn log_stats(&mut self) {
         let s = self.node.stats();
+        let packets = s.tx_unicast + s.rx_data;
+        let moved = packets.saturating_sub(self.stats_seen.0);
+        self.stats_seen = (packets, self.stats_seen.1 + 1);
+        if moved < STATS_BUSY && self.stats_seen.1 < STATS_IDLE {
+            return;
+        }
+        self.stats_seen.1 = 0;
         let l = &self.lateness;
         tracing::info!(
             "STATS tx_action {} tx_unicast {} tx_multicast {} tx_amsdu {} | radio full {} gave up {} | rx_action {} rx_data {} rx_malformed {} delivered {} | dropped no_peer {} queue {} expired {} | syn held {} released {} | no_overlap {} | addba asked {} up {} refused {} | timer late avg {} µs max {} µs",

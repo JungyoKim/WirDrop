@@ -94,7 +94,8 @@ pub struct IncomingInfo {
     pub files: Vec<FileInfo>,
     /// 이 PC와 같은 Apple ID의 기기.
     pub own: bool,
-    /// Apple ID 기록을 보냈습니다.
+    /// 보낸 사람이 자기 Apple ID를 증명했습니다. 이런 사람만 "항상 수락"으로 둘 수 있습니다: 기기 이름과
+    /// 모델은 누구나 똑같이 댈 수 있습니다.
     pub apple_id: bool,
     /// [crate::record::person_key] 참고.
     pub person: String,

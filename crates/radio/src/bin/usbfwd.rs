@@ -268,10 +268,11 @@ struct BaView {
 /// 받기로 보이는 상대의 ADDBA 응답이 그것을 엽니다. QoS 데이터는 무선으로 가면서 여기서 받는 쪽마다
 /// 번호를 매기므로, 간격 조절기가 합쳐 없앤 ACK가 상대의 재정렬 창에 구멍을 남기지 않고, 우리 ADDBA
 /// 요청은 세션이 시작하는 번호를 싣습니다.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct BaPeer {
     mac: [u8; 6],
-    used: bool,
+    /// 마지막으로 쓴 때 ([BaTable::peer]).
+    at: Instant,
     up: bool,
     amsdu: bool,
     window: u16,
@@ -281,21 +282,46 @@ struct BaPeer {
     last_agg_at: Option<Instant>,
 }
 
+/// 상대 [BA_PEERS]까지, 넘치면 가장 오래 쓰지 않은 것이 자리를 내줍니다. 엔진은 들리는 AWDL 상대마다
+/// 3초에 한 번 보내고 iPhone은 주소를 자주 바꾸므로, 사람이 많은 곳에서는 금방, 어디서든 며칠이면
+/// 많은 상대가 지나갑니다. 자리를 빼앗긴 상대는 합의와 순서 번호를 잃어 A-MPDU 없이 느려집니다.
 #[derive(Default)]
-struct BaTable([BaPeer; 8]);
+struct BaTable(Vec<BaPeer>);
+
+const BA_PEERS: usize = 64;
 
 impl BaTable {
+    /// 우리가 보내는 상대 (처음이면 새로). 방금 쓴 것을 맨 앞에 둡니다: 프레임마다 찾습니다.
     fn peer(&mut self, mac: &[u8]) -> &mut BaPeer {
-        if let Some(i) = self.0.iter().position(|p| p.used && p.mac == mac[..6]) {
-            return &mut self.0[i];
-        }
-        let i = self.0.iter().position(|p| !p.used).unwrap_or(0);
-        self.0[i] = BaPeer {
-            used: true,
-            ..Default::default()
-        };
-        self.0[i].mac.copy_from_slice(&mac[..6]);
-        &mut self.0[i]
+        let now = Instant::now();
+        let i = self.0.iter().position(|p| p.mac == mac[..6]).unwrap_or_else(|| {
+            let mut fresh = BaPeer {
+                mac: [0; 6],
+                at: now,
+                up: false,
+                amsdu: false,
+                window: 0,
+                next_sn: 0,
+                last_agg_sn: 0,
+                last_agg_at: None,
+            };
+            fresh.mac.copy_from_slice(&mac[..6]);
+            if self.0.len() < BA_PEERS {
+                self.0.push(fresh);
+                return self.0.len() - 1;
+            }
+            let oldest = (0..self.0.len()).min_by_key(|&i| self.0[i].at).unwrap_or(0);
+            self.0[oldest] = fresh;
+            oldest
+        });
+        self.0.swap(0, i);
+        self.0[0].at = now;
+        &mut self.0[0]
+    }
+
+    /// 이미 보내 본 상대. 받은 프레임으로는 자리를 만들지 않습니다: 보낸 이 주소는 아무나 지어냅니다.
+    fn known(&mut self, mac: &[u8]) -> Option<&mut BaPeer> {
+        self.0.iter_mut().find(|p| p.mac == mac[..6])
     }
 }
 
@@ -306,6 +332,8 @@ impl BaTable {
 // 우리에게 온 유니캐스트 QoS 데이터는 (TA, TID)마다 순서 번호대로 중복을 빼고 내보냅니다. 구멍은
 // 길어야 USBFWD_REORDER_MS 기다리고, Block Ack Request는 창을 옮깁니다.
 const WIN: usize = 64;
+/// 재정렬하는 (상대, TID) 수의 한도: 보낸 이 주소는 아무나 지어낼 수 있습니다.
+const RO_MAX: usize = 128;
 
 struct Held {
     d: Vec<u8>,
@@ -342,6 +370,13 @@ impl Reorder {
                 })
                 .collect(),
         }
+    }
+    /// 번호를 sn부터 다시 셉니다 (새 세션, 오래 쉰 뒤): 옛 기록으로 새 번호를 중복으로 보지 않게.
+    fn restart(&mut self, sn: u16) {
+        self.head = sn;
+        self.old_run = 0;
+        self.rel = [0; 2];
+        self.rel_block = -1;
     }
     fn rel_test(&self, sn: u16) -> bool {
         (self.rel[((sn >> 6) & 1) as usize] >> (sn & 63)) & 1 != 0
@@ -563,6 +598,63 @@ impl Bulk {
 }
 
 impl Relay {
+    /// 아무것도 오가지 않은 중계기. 설정은 [run]이 채웁니다.
+    fn idle(ours: [u8; 6], sock: UdpSocket, channel: u8) -> Relay {
+        Relay {
+            ours,
+            sock,
+            peer: Mutex::new(None),
+            last_rssi: AtomicI64::new(-128),
+            last_rx_ns: AtomicI64::new(0),
+            eof_ns: AtomicI64::new(0),
+            stats: Stats::default(),
+            tx_ba: false,
+            ack_vo: false,
+            far_vht: Vht::new(2, 5),
+            far_rssi: 50.0,
+            rate_step: Mutex::new(HashMap::new()),
+            ba: Mutex::new(BaTable::default()),
+            reorder_ms: 80,
+            ro: Mutex::new(HashMap::new()),
+            bfee: false,
+            bfer_want: Mutex::new(None),
+            bfer_dirty: AtomicBool::new(false),
+            rate_hist: Mutex::new(HashMap::new()),
+            bw_hist: Default::default(),
+            path: Mutex::new(PathStats::default()),
+            last_ppdu: Mutex::new(-1),
+            ndpa_logged: AtomicU64::new(0),
+            stop: AtomicBool::new(false),
+            peers: Mutex::new(HashMap::new()),
+            data_peers: Mutex::new(HashMap::new()),
+            reports: Mutex::new(HashMap::new()),
+            reports_logged: AtomicU64::new(0),
+            ba_view: Mutex::new(HashMap::new()),
+            sw_bar: true,
+            heard: Mutex::new(HashMap::new()),
+            data_rssi: Mutex::new(HashMap::new()),
+            presence: Mutex::new(Presence::default()),
+            crc: Mutex::new(Default::default()),
+            last_data_ns: AtomicI64::new(0),
+            ack_host_us: Mutex::new(Vec::new()),
+            ack_air_us: Mutex::new(Vec::new()),
+            bulk: Mutex::new(Bulk::EMPTY),
+            prev_ppdu: AtomicU8::new(0),
+            ppdu_bulk: AtomicBool::new(false),
+            answers: Mutex::new(AnswerWindow::new()),
+            check_answers: false,
+            answers_paused: Mutex::new(None),
+            restart: AtomicBool::new(false),
+            ack_quiet_us: 0,
+            home: channel,
+            primary: AtomicU8::new(channel),
+            up: Mutex::new(Vec::with_capacity(UP_MAX)),
+            up_batch: true,
+            eof_event: wait::Event::new(),
+            eof_wanted: AtomicBool::new(false),
+        }
+    }
+
     /// 약한 상대일수록 더 느린 속도: 설정한 속도는 팔 길이 거리에서 잰 것이고, 하드웨어는 재전송 때
     /// 속도를 낮추지 않습니다 (DISDATAFB). v보다 빠르지 않습니다.
     fn rate_for(&self, dst: &[u8], v: Vht) -> Vht {
@@ -632,7 +724,7 @@ impl Relay {
                 return;
             }
             let mut t = self.ba.lock().unwrap();
-            let p = t.peer(&f[10..16]);
+            let Some(p) = t.known(&f[10..16]) else { return };
             p.up = status == 0;
             p.amsdu = params & 1 != 0;
             p.window = (params >> 6) & 0x3ff;
@@ -654,7 +746,7 @@ impl Relay {
                 return;
             }
             let mut t = self.ba.lock().unwrap();
-            let p = t.peer(&f[10..16]);
+            let Some(p) = t.known(&f[10..16]) else { return };
             if p.up {
                 self.stats.ba_closed.fetch_add(1, Relaxed);
             }
@@ -746,15 +838,44 @@ impl Relay {
         }
     }
 
+    /// key의 재정렬 버퍼, 처음이면 sn부터. 넘치면 가장 오래 조용한 것을 버립니다 (붙잡아 둔 것이 있어도
+    /// [Relay::ro_tick]의 시한을 한참 넘긴 것입니다).
+    fn ro_entry(map: &mut HashMap<u64, Reorder>, key: u64, sn: u16, now: Instant) -> &mut Reorder {
+        if map.len() >= RO_MAX
+            && !map.contains_key(&key)
+            && let Some(oldest) = map.iter().min_by_key(|(_, r)| r.last).map(|(k, _)| *k)
+        {
+            map.remove(&oldest);
+        }
+        map.entry(key).or_insert_with(|| Reorder::new(sn, now))
+    }
+
+    /// 상대가 새 Block Ack 세션을 청했습니다: 앞의 것을 올리고 그 시작 번호부터 셉니다. 안 그러면 옛
+    /// 세션의 번호와 비교해 새 프레임을 중복으로 버리거나 구멍으로 보고 기다립니다.
+    fn ro_session(&self, ta: &[u8], tid: u8, ssn: u16, now: Instant) {
+        let mut map = self.ro.lock().unwrap();
+        let r = Self::ro_entry(&mut map, ro_key(ta, tid), ssn, now);
+        // 요청이 재전송으로 한 번 더 온 것이면 세션은 이미 나아가고 있습니다.
+        let ahead = r.head.wrapping_sub(ssn) & 0xfff;
+        if ahead > 0 && (ahead as usize) < WIN && now - r.last < Duration::from_millis(100) {
+            return;
+        }
+        if r.stored > 0 {
+            let to = (r.head + WIN as u16) & 0xfff;
+            self.ro_advance(r, to);
+        }
+        r.restart(ssn);
+        r.last = now;
+    }
+
     fn ro_input(&self, dg: &[u8], ta: &[u8], tid: u8, sn: u16, now: Instant) {
         let mut map = self.ro.lock().unwrap();
-        let fresh = !map.contains_key(&ro_key(ta, tid));
-        let r = map.entry(ro_key(ta, tid)).or_insert_with(|| Reorder::new(sn, now));
-        if fresh || (r.stored == 0 && now - r.last > Duration::from_secs(1)) {
-            r.head = sn;
+        let r = Self::ro_entry(&mut map, ro_key(ta, tid), sn, now);
+        if r.stored == 0 && now - r.last > Duration::from_secs(1) {
+            r.restart(sn);
         }
         r.last = now;
-        let mut d = sn.wrapping_sub(r.head) & 0xfff;
+        let d = sn.wrapping_sub(r.head) & 0xfff;
         if d >= 2048 {
             // 창 뒤
             if r.rel_test(sn) {
@@ -769,8 +890,10 @@ impl Relay {
             }
             let to = (r.head + WIN as u16) & 0xfff;
             self.ro_advance(r, to); // 상대가 번호를 다시 시작했습니다: 다시 맞춤
-            r.head = sn;
-            d = 0;
+            // 이 프레임은 방금 올렸습니다.
+            r.restart((sn + 1) & 0xfff);
+            r.rel_mark(sn);
+            return;
         }
         r.old_run = 0;
         let i = sn as usize % WIN;
@@ -835,6 +958,21 @@ impl Relay {
         }
     }
 
+    /// 조용해진 상대들의 기록을 지웁니다 (watchdog). 지나가는 기기와 지어낸 주소마다 남기면 켜 둔 동안
+    /// 끝없이 쌓이고, ro_tick은 그 모두를 돌 때마다 훑습니다.
+    fn forget_quiet(&self, now: Instant) {
+        const QUIET: Duration = Duration::from_secs(10);
+        self.data_peers.lock().unwrap().retain(|_, t| now.saturating_duration_since(*t) < QUIET);
+        self.heard.lock().unwrap().retain(|_, t| now.saturating_duration_since(*t) < QUIET);
+        self.ba_view.lock().unwrap().retain(|_, v| now.saturating_duration_since(v.last) < QUIET);
+        self.ro
+            .lock()
+            .unwrap()
+            .retain(|_, r| r.stored > 0 || now.saturating_duration_since(r.last) < QUIET);
+        let peers = self.peers.lock().unwrap();
+        self.rate_step.lock().unwrap().retain(|mac, _| peers.contains_key(mac));
+    }
+
     // ---- 받기
 
     fn on_rx(&self, p: &RxFrame) {
@@ -872,15 +1010,21 @@ impl Relay {
         }
         let f = p.data;
         let len = f.len();
-        if !(24..=9000).contains(&len) {
+        // 보낸 이가 있는 제어 프레임은 RTS가 16, Block Ack Request가 20바이트입니다.
+        if !(16..=9000).contains(&len) {
             return;
         }
         let ty = (f[0] >> 2) & 3;
+        if ty != 1 && len < 24 {
+            return;
+        }
         let to_us = f[4..10] == self.ours;
+        // 제어 프레임에는 BSSID가 없습니다.
+        let awdl = ty != 1 && f[16..22] == AWDL_BSSID;
         if to_us && ty != 1 && f[10] & 1 == 0 && self.check_answers {
             self.check_answered(f);
         }
-        if to_us || f[16..22] == AWDL_BSSID {
+        if to_us || awdl {
             let mut ta = [0u8; 6];
             ta.copy_from_slice(&f[10..16]);
             let now = Instant::now();
@@ -923,7 +1067,7 @@ impl Relay {
         }
         if ty != 1
             && let Some(phy) = p.phy
-            && (to_us || f[16..22] == AWDL_BSSID)
+            && (to_us || awdl)
         {
             // rtw88은 스테이션마다 ewma(rssi, 10, 16)를 둡니다.
             let rssi = rssi_of(&phy.power) as f32;
@@ -941,7 +1085,7 @@ impl Relay {
                 let bitmap = u64::from_le_bytes(f[20..28].try_into().unwrap());
                 s.ba_rx.fetch_add(1, Relaxed);
                 // 빠진 것 뒤에 받은 프레임: 상대가 기다리는 구멍.
-                if bitmap != 0 && (bitmap >> bitmap.trailing_ones()) != 0 {
+                if bitmap.checked_shr(bitmap.trailing_ones()).unwrap_or(0) != 0 {
                     s.ba_rx_holes.fetch_add(1, Relaxed);
                 }
                 let mut ta = [0u8; 6];
@@ -988,7 +1132,7 @@ impl Relay {
             }
             return;
         }
-        if !to_us && f[16..22] != AWDL_BSSID {
+        if !to_us && !awdl {
             return;
         }
         if self.tx_ba && to_us && f[0] == 0xd0 && len >= 26 && f[24] == 3 {
@@ -1004,6 +1148,10 @@ impl Relay {
                 (params >> 6) & 0x3ff,
                 if params & 1 != 0 { "yes" } else { "no" }
             );
+            if self.reorder_ms > 0 {
+                let ssn = u16::from_le_bytes([f[31], f[32]]) >> 4;
+                self.ro_session(&f[10..16], ((params >> 2) & 0x0f) as u8, ssn, Instant::now());
+            }
         }
         if to_us && ty == 2 {
             s.rx_to_us.fetch_add(1, Relaxed);
@@ -1092,7 +1240,7 @@ impl Relay {
     }
 
     /// 우리에게 온 유니캐스트 프레임 하나: 1초 창 안에서 서로 다른 프레임 셋 이상이 저마다 다섯 번
-    /// 넘게 오면 상대가 우리 응답을 받지 못하는 것으로 봅니다. 재전송 비율만으로는 보지 않습니다:
+    /// 넘게 오고 온 것의 절반이 재전송이면 상대가 우리 응답을 받지 못하는 것으로 봅니다. 재전송 비율만으로는 보지 않습니다:
     /// 전송 끝 무렵에는 Block Ack이 빠뜨린 MPDU의 재전송(한두 번이면 닿음)이 남은 프레임의 대부분이
     /// 될 수 있습니다. 다시 올린 직후에는 상대가 그동안 쌓인 프레임을 재전송으로 보내므로 잠시 보지
     /// 않고 (run의 다시 올리기), 먼 상대는 약한 신호 탓에 우리 ACK을 놓치므로 신호가 약한 상대(RSSI 40
@@ -1123,7 +1271,10 @@ impl Relay {
         } else {
             0
         };
-        if repeated >= 3 {
+        // 응답하지 못하는 칩에서는 온 것이 거의 다 재전송입니다. 따라가는 폰이 다른 채널로 넘어가는 순간에
+        // 걸린 몇 프레임도 다섯 번씩 오지만, 그때는 나머지가 한 번에 닿습니다: 1.26 GB를 보내던 중 500개
+        // 가운데 30개만 재전송인데도 어댑터를 다시 올려 1초를 잃었습니다.
+        if repeated >= 3 && retries * 2 >= frames {
             *a = AnswerWindow::new();
             log!(
                 "the adapter isn't answering: {retries} of {frames} frames came again ({repeated} of them 5 times or more), last from {}; bringing it up again",
@@ -1374,7 +1525,7 @@ impl Relay {
         let mut views = self.ba_view.lock().unwrap();
         let mut out = Vec::new();
         for (mac, v) in views.iter_mut() {
-            let Some(p) = ba.0.iter().find(|p| p.used && p.up && p.mac == *mac) else {
+            let Some(p) = ba.0.iter().find(|p| p.up && p.mac == *mac) else {
                 continue;
             };
             // 상대가 우리 채널에 있을 때만: 최근 3 ms 안에 들렸습니다.
@@ -1420,41 +1571,64 @@ fn bar_frame(ra: &[u8; 6], ta: &[u8; 6], ssn: u16) -> Vec<u8> {
     f
 }
 
-/// AWDL 데이터 프레임 안의 TCP 헤더 (802.11 헤더, Apple OUI의 LLC/SNAP, 6바이트 AWDL 데이터 헤더,
+/// AWDL 데이터의 LLC부터인 MSDU 안의 TCP 헤더 (Apple OUI의 LLC/SNAP, 6바이트 AWDL 데이터 헤더,
 /// ethertype, 그다음 IPv6). 있으면.
-fn awdl_tcp(f: &[u8]) -> Option<usize> {
-    let len = f.len();
-    if len < 26 || f[0] & 0x0c != 0x08 {
-        return None;
-    }
-    let mut h = if f[0] & 0x80 != 0 {
-        26 + if f[1] & 0x80 != 0 { 4 } else { 0 }
+fn awdl_tcp(m: &[u8]) -> Option<usize> {
+    let (et, ip) = if m.starts_with(&[0xaa, 0xaa, 0x03, 0x00, 0x17, 0xf2]) {
+        (14, 16)
     } else {
-        24
+        (6, 8)
     };
-    if f[0] & 0x80 != 0 && f[24] & 0x80 != 0 {
-        h += 14; // A-MSDU 서브프레임 헤더
-    }
-    let (mut et, mut ip) = (h + 6, h + 8);
-    if len > h + 6 && f[h..h + 6] == [0xaa, 0xaa, 0x03, 0x00, 0x17, 0xf2] {
-        et = h + 14;
-        ip = h + 16;
-    }
-    if len < ip + 40 + 20 || f[et] != 0x86 || f[et + 1] != 0xdd || f[ip + 6] != 6 {
+    if m.len() < ip + 40 + 20 || m[et] != 0x86 || m[et + 1] != 0xdd || m[ip + 6] != 6 {
         return None;
     }
     Some(ip + 40)
 }
 
-/// 순수 누적 TCP ACK (페이로드도 SYN/FIN/RST도 없음): 그 ACK 번호.
-fn pure_ack(f: &[u8]) -> Option<u32> {
-    let tcp = awdl_tcp(f)?;
+/// MSDU가 순수 누적 TCP ACK면 (페이로드도 SYN/FIN/RST도 없음) 그 ACK 번호와 양쪽 포트.
+fn msdu_ack(m: &[u8]) -> Option<(u32, [u8; 4])> {
+    let tcp = awdl_tcp(m)?;
     let ip = tcp - 40;
-    let plen = ((f[ip + 4] as usize) << 8 | f[ip + 5] as usize).checked_sub(((f[tcp + 12] >> 4) as usize) * 4)?;
-    if plen != 0 || f[tcp + 13] & 0x07 != 0 || f[tcp + 13] & 0x10 == 0 {
+    let plen = ((m[ip + 4] as usize) << 8 | m[ip + 5] as usize).checked_sub(((m[tcp + 12] >> 4) as usize) * 4)?;
+    if plen != 0 || m[tcp + 13] & 0x07 != 0 || m[tcp + 13] & 0x10 == 0 {
         return None;
     }
-    Some(u32::from_be_bytes(f[tcp + 8..tcp + 12].try_into().unwrap()))
+    let ack = u32::from_be_bytes(m[tcp + 8..tcp + 12].try_into().unwrap());
+    Some((ack, m[tcp..tcp + 4].try_into().unwrap()))
+}
+
+/// TCP 연결 하나의 ACK: 받는 쪽과 양쪽 포트. 합칠 수 있는 것은 같은 연결의 ACK뿐입니다.
+type Flow = ([u8; 6], [u8; 4]);
+
+/// 프레임이 한 연결의 순수 누적 ACK뿐이면 (A-MSDU면 그 안의 모두가) 가장 뒤의 ACK 번호와 그 연결.
+fn pure_ack(f: &[u8]) -> Option<(u32, Flow)> {
+    if f.len() < 26 || f[0] & 0x0c != 0x08 {
+        return None;
+    }
+    let dst: [u8; 6] = f[4..10].try_into().unwrap();
+    let qos = f[0] & 0x80 != 0;
+    let h = match (qos, f[1] & 0x80 != 0) {
+        (false, _) => 24,
+        (true, false) => 26,
+        (true, true) => 30,
+    };
+    if !qos || f[24] & 0x80 == 0 {
+        let (ack, ports) = msdu_ack(f.get(h..)?)?;
+        return Some((ack, (dst, ports)));
+    }
+    // A-MSDU 서브프레임: DA, SA, 길이(빅 엔디언), MSDU, 다음 것 앞은 4바이트 경계.
+    let mut rest = f.get(h..)?;
+    let mut last: Option<(u32, [u8; 4])> = None;
+    while rest.len() > 14 {
+        let n = u16::from_be_bytes([rest[12], rest[13]]) as usize;
+        let one = msdu_ack(rest.get(14..14 + n)?)?;
+        if last.is_some_and(|(_, ports)| ports != one.1) {
+            return None;
+        }
+        last = Some(one);
+        rest = rest.get((14 + n).next_multiple_of(4)..).unwrap_or_default();
+    }
+    last.map(|(ack, ports)| (ack, (dst, ports)))
 }
 
 fn parse_mac(s: &str) -> Option<[u8; 6]> {
@@ -1695,57 +1869,18 @@ fn run() -> io::Result<()> {
     let mut radio = Radio::open(cfg.clone())?;
     log!("adapter {} ({:04x}:{:04x})", radio.name(), usb.vid, usb.pid);
     let relay = Relay {
-        ours,
-        sock,
         peer: Mutex::new(Some(peer_addr)),
-        last_rssi: AtomicI64::new(-128),
-        last_rx_ns: AtomicI64::new(0),
-        eof_ns: AtomicI64::new(0),
-        stats: Stats::default(),
         tx_ba,
         ack_vo,
         far_vht,
         far_rssi: env_num::<f32>("USBFWD_FAR_RSSI").unwrap_or(50.0),
-        rate_step: Mutex::new(HashMap::new()),
-        ba: Mutex::new(BaTable::default()),
         reorder_ms,
-        ro: Mutex::new(HashMap::new()),
         bfee,
-        bfer_want: Mutex::new(None),
-        bfer_dirty: AtomicBool::new(false),
-        rate_hist: Mutex::new(HashMap::new()),
-        bw_hist: Default::default(),
-        path: Mutex::new(PathStats::default()),
-        last_ppdu: Mutex::new(-1),
-        ndpa_logged: AtomicU64::new(0),
-        stop: AtomicBool::new(false),
-        peers: Mutex::new(HashMap::new()),
-        data_peers: Mutex::new(HashMap::new()),
-        reports: Mutex::new(HashMap::new()),
-        reports_logged: AtomicU64::new(0),
-        ba_view: Mutex::new(HashMap::new()),
         sw_bar: env_num::<u32>("USBFWD_SW_BAR").unwrap_or(1) != 0,
-        heard: Mutex::new(HashMap::new()),
-        data_rssi: Mutex::new(HashMap::new()),
-        presence: Mutex::new(Presence::default()),
-        crc: Mutex::new(Default::default()),
-        last_data_ns: AtomicI64::new(0),
-        ack_host_us: Mutex::new(Vec::new()),
-        ack_air_us: Mutex::new(Vec::new()),
-        bulk: Mutex::new(Bulk::EMPTY),
-        prev_ppdu: AtomicU8::new(0),
-        ppdu_bulk: AtomicBool::new(false),
-        answers: Mutex::new(AnswerWindow::new()),
         check_answers: radio.rtw89().is_some(),
-        answers_paused: Mutex::new(None),
-        restart: AtomicBool::new(false),
         ack_quiet_us,
-        home: channel,
-        primary: AtomicU8::new(channel),
-        up: Mutex::new(Vec::with_capacity(UP_MAX)),
         up_batch: env_num::<u32>("USBFWD_UP_BATCH").unwrap_or(1) != 0,
-        eof_event: wait::Event::new(),
-        eof_wanted: AtomicBool::new(false),
+        ..Relay::idle(ours, sock, channel)
     };
     if tx_ba {
         if radio.rtw89().is_some() {
@@ -1871,6 +2006,7 @@ fn watchdog(radio: &Radio, relay: &Relay) {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+        relay.forget_quiet(Instant::now());
         let min_rssi = {
             // 전송하는 상대 가운데 가장 약한 것 (2초에 데이터 프레임 수십 개), 없으면 최근 데이터를
             // 보낸 가장 약한 것, 그것도 없으면 들린 가장 약한 AWDL 상대: 약한 쉬는 기기에 맞춘
@@ -2012,11 +2148,14 @@ fn tx_loop(
     };
     let (rpt_count, rpt_sn) = (std::cell::Cell::new(0u32), std::cell::Cell::new(0u8));
     let mut last = Instant::now();
+    let (mut printed, mut quiet_lines) = (0u64, 0u32);
     let mut last_stop = last;
     let mut last_bf = last;
     let mut bfer_armed: Option<[u8; 6]> = None;
     // 조용한 순간을 기다리는 ACK. 보내기는 이 스레드만 합니다.
-    let mut pend: Option<(Vec<u8>, u8, bool, u32)> = None;
+    // 프레임, 속도, ACK 없음, ACK 번호와 그 연결.
+    type Pending = (Vec<u8>, u8, bool, (u32, Flow));
+    let mut pend: Option<Pending> = None;
     let mut pend_since = Instant::now();
     // 상대의 PPDU가 끝나고 이만큼 지나면 잡아 둔 ACK를 내보냅니다 (0 = 안 봄): 그 PPDU의 데이터에 대한
     // 호스트의 ACK(중앙값 약 35 us 뒤)가 다 나왔을 때, PPDU마다 한 번만.
@@ -2049,6 +2188,8 @@ fn tx_loop(
             || now - relay.last_rx_ns.load(Relaxed) >= relay.ack_quiet_us * 1000
             || pend_since.elapsed() >= Duration::from_micros(ack_hold_us)
     };
+    // 잇달아 실패한 보내기.
+    let failed = std::cell::Cell::new(0u32);
     let flush = |pool: &mut Vec<Queued>| {
         if pool.is_empty() {
             return;
@@ -2067,12 +2208,21 @@ fn tx_loop(
         let n = frames.len() as u64;
         match radio.send(&frames) {
             Ok(ok) => {
+                failed.set(0);
                 relay.stats.tx.fetch_add(ok as u64, Relaxed);
                 relay.stats.tx_fail.fetch_add(n - ok as u64, Relaxed);
             }
             Err(e) => {
                 relay.stats.tx_fail.fetch_add(n, Relaxed);
                 log!("send: {e}");
+                // 멈춘 벌크 OUT 파이프는 스스로 풀리지 않습니다: 두면 연결된 것처럼 보이는데 폰은 이 PC를
+                // 보지 못합니다.
+                failed.set(failed.get() + 1);
+                if failed.get() == 5 {
+                    log!("nothing goes out to the adapter any more; bringing it up again");
+                    relay.restart.store(true, Relaxed);
+                    relay.stop.store(true, Relaxed);
+                }
             }
         }
         pool.clear();
@@ -2179,7 +2329,15 @@ fn tx_loop(
         }
         if now - last >= Duration::from_secs(10) {
             last = now;
-            relay.print_stats(radio);
+            // 데이터가 오갈 때는 매번, 쉴 때는 10분에 한 번: 쉬는 동안의 줄만으로 하루에 몇 MB씩 쌓여 정작
+            // 전송의 기록이 하루도 남지 않았습니다.
+            let moved = relay.stats.rx_to_us.load(Relaxed) + relay.stats.tx_vht.load(Relaxed);
+            quiet_lines += 1;
+            if moved - printed >= 200 || quiet_lines >= 60 {
+                quiet_lines = 0;
+                relay.print_stats(radio);
+            }
+            printed = moved;
         }
         if now - last_stop >= Duration::from_millis(500) {
             last_stop = now;
@@ -2219,16 +2377,24 @@ fn tx_loop(
                         ack_latency(relay, &relay.ack_host_us);
                     }
                     match ack.filter(|_| ack_quiet_us > 0) {
-                        Some(ackno) => {
+                        Some((ackno, flow)) => {
+                            // 다른 연결의 ACK와는 합칠 수 없습니다: 잡아 둔 것을 먼저 보냅니다. 버리면 그
+                            // 연결을 보내던 폰은 ACK를 기다리며 멈춥니다.
+                            if let Some((d, rate, noack, _)) = pend.take_if(|p| p.3.1 != flow) {
+                                relay.stats.ack_paced.fetch_add(1, Relaxed);
+                                released_ns = now_ns();
+                                ack_latency(relay, &relay.ack_air_us);
+                                air(&mut pool, &d, rate, noack, ack_vht, true);
+                            }
                             // 누적: 더 앞선 쪽을 남깁니다.
-                            let newer = pend.as_ref().is_none_or(|p| ackno.wrapping_sub(p.3) as i32 >= 0);
+                            let newer = pend.as_ref().is_none_or(|p| ackno.wrapping_sub(p.3.0) as i32 >= 0);
                             if pend.is_some() {
                                 relay.stats.ack_merged.fetch_add(1, Relaxed);
                             } else {
                                 pend_since = now;
                             }
                             if newer {
-                                pend = Some((f.to_vec(), rate, noack, ackno));
+                                pend = Some((f.to_vec(), rate, noack, (ackno, flow)));
                             }
                         }
                         None => {
@@ -2303,4 +2469,249 @@ fn tx_loop(
         flush(&mut pool);
     }
     flush(&mut pool);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OURS: [u8; 6] = [2, 0, 0, 0, 0, 1];
+    const PHONE: [u8; 6] = [0xaa, 1, 2, 3, 4, 5];
+
+    /// 중계기와, 호스트에 올라온 프레임들의 순서 번호를 읽는 소켓.
+    fn relay() -> (Relay, UdpSocket) {
+        let host = UdpSocket::bind("127.0.0.1:0").unwrap();
+        host.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let relay = Relay {
+            peer: Mutex::new(Some(host.local_addr().unwrap())),
+            tx_ba: true,
+            ..Relay::idle(OURS, sock, 149)
+        };
+        (relay, host)
+    }
+
+    fn numbered(sn: u16) -> [u8; 2] {
+        sn.to_le_bytes()
+    }
+
+    /// 지금까지 호스트로 간 것 (2바이트씩).
+    fn up(relay: &Relay, host: &UdpSocket) -> Vec<u16> {
+        relay.flush_up();
+        let mut buf = [0u8; 4096];
+        match host.recv(&mut buf) {
+            Ok(n) => buf[..n].as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_session_outlives_the_crowd() {
+        let mut t = BaTable::default();
+        let p = t.peer(&PHONE);
+        (p.up, p.next_sn) = (true, 700);
+        // 사람이 많은 곳: 한도보다 많은 기기가 지나가는 동안 폰에는 계속 보냅니다.
+        for i in 0..500u16 {
+            let [a, b] = i.to_be_bytes();
+            t.peer(&[2, 9, 9, 9, a, b]);
+            assert!(t.peer(&PHONE).up, "lost after {i} others");
+        }
+        assert_eq!(t.peer(&PHONE).next_sn, 700);
+        assert_eq!(t.0.len(), BA_PEERS);
+        assert!(t.known(&[2, 8, 8, 8, 8, 8]).is_none());
+    }
+
+    #[test]
+    fn frames_come_up_in_order_once() {
+        let (r, host) = relay();
+        let now = Instant::now();
+        for sn in [10, 12, 13, 11, 12, 14] {
+            r.ro_input(&numbered(sn), &PHONE, 0, sn, now);
+        }
+        assert_eq!(up(&r, &host), [10, 11, 12, 13, 14]);
+    }
+
+    /// 폰이 보낸 QoS 데이터 하나. 같은 번호가 count번 오면 첫 번 말고는 재전송입니다.
+    fn heard_again(r: &Relay, sn: u16, count: u32) {
+        let mut f = [0u8; 40];
+        f[0] = 0x88;
+        f[4..10].copy_from_slice(&OURS);
+        f[10..16].copy_from_slice(&PHONE);
+        f[22..24].copy_from_slice(&(sn << 4).to_le_bytes());
+        for i in 0..count {
+            f[1] = if i == 0 { 0 } else { 0x08 };
+            r.check_answered(&f);
+        }
+    }
+
+    #[test]
+    fn only_a_deaf_adapter_is_brought_up_again() {
+        let restarts = |r: &Relay| r.restart.load(Relaxed);
+        let (r, _host) = relay();
+        r.peers.lock().unwrap().insert(PHONE, (60.0, Instant::now()));
+        // 채널을 옮기는 순간에 걸린 몇 프레임만 거듭 왔고 나머지는 한 번에 닿았습니다.
+        for sn in 0..470 {
+            heard_again(&r, sn, 1);
+        }
+        for sn in 470..480 {
+            heard_again(&r, sn, 8);
+        }
+        assert!(!restarts(&r));
+        // 응답이 닿지 않습니다: 모든 프레임이 거듭 옵니다.
+        *r.answers.lock().unwrap() = AnswerWindow::new();
+        for sn in 480..483 {
+            assert!(!restarts(&r));
+            heard_again(&r, sn, 8);
+        }
+        assert!(restarts(&r));
+    }
+
+    #[test]
+    fn a_block_ack_request_moves_the_window() {
+        let (r, host) = relay();
+        let now = Instant::now();
+        for sn in [10, 12, 13] {
+            r.ro_input(&numbered(sn), &PHONE, 0, sn, now);
+        }
+        assert_eq!(up(&r, &host), [10]);
+        // iPhone이 11을 포기했습니다: 20바이트짜리 BAR.
+        let bar = bar_frame(&OURS, &PHONE, 12);
+        assert_eq!(bar.len(), 20);
+        r.on_rx(&frame(&bar));
+        assert_eq!(up(&r, &host), [12, 13]);
+    }
+
+    #[test]
+    fn a_new_session_starts_at_its_own_number() {
+        let (r, host) = relay();
+        let now = Instant::now();
+        for sn in 0..100 {
+            r.ro_input(&numbered(sn), &PHONE, 0, sn, now);
+        }
+        assert_eq!(up(&r, &host).len(), 100);
+        // 같은 상대가 0부터 다시: 옛 세션의 0-99와 헷갈리지 않고 모두, 차례로.
+        r.ro_session(&PHONE, 0, 0, now + Duration::from_millis(300));
+        for sn in [1, 0, 2, 3] {
+            r.ro_input(&numbered(sn), &PHONE, 0, sn, now + Duration::from_millis(301));
+        }
+        assert_eq!(up(&r, &host), [0, 1, 2, 3]);
+        // 재전송된 같은 요청은 나아가던 세션을 되돌리지 않습니다.
+        r.ro_session(&PHONE, 0, 0, now + Duration::from_millis(302));
+        r.ro_input(&numbered(4), &PHONE, 0, 4, now + Duration::from_millis(303));
+        assert_eq!(up(&r, &host), [4]);
+    }
+
+    #[test]
+    fn strangers_do_not_pile_up() {
+        let (r, _host) = relay();
+        let now = Instant::now();
+        r.ro_input(&numbered(5), &PHONE, 0, 5, now);
+        for i in 0..5000u16 {
+            let [a, b] = i.to_be_bytes();
+            let later = now + Duration::from_micros(i as u64);
+            r.ro_input(&numbered(1), &[2, 7, 7, 7, a, b], 0, 1, later);
+            r.ro_input(&numbered(6 + i % 4000), &PHONE, 0, 6 + i % 4000, later);
+        }
+        let map = r.ro.lock().unwrap();
+        assert!(map.len() <= RO_MAX && map.contains_key(&ro_key(&PHONE, 0)));
+        drop(map);
+        r.forget_quiet(now + Duration::from_secs(60));
+        assert!(r.ro.lock().unwrap().is_empty());
+    }
+
+    fn frame(data: &[u8]) -> RxFrame<'_> {
+        RxFrame {
+            data,
+            crc_err: false,
+            icv_err: false,
+            rate: 4,
+            ppdu_cnt: 1,
+            ampdu_end: false,
+            phy: None,
+            tsf_low: 0,
+        }
+    }
+
+    /// 짧거나 엉터리인 프레임은 무엇이든 조용히 지나갑니다.
+    #[test]
+    fn any_frame_is_survivable() {
+        let (r, _host) = relay();
+        let mut x = 0x9e37_79b9u32;
+        for len in 0..80usize {
+            for fc in 0..=255u8 {
+                let mut f: Vec<u8> = (0..len)
+                    .map(|_| {
+                        x ^= x << 13;
+                        x ^= x >> 17;
+                        x ^= x << 5;
+                        x as u8
+                    })
+                    .collect();
+                if len > 0 {
+                    f[0] = fc;
+                }
+                if len >= 10 {
+                    f[4..10].copy_from_slice(&OURS);
+                }
+                if len >= 16 {
+                    f[10] &= !1;
+                }
+                if len >= 26 {
+                    f[24] = [3, f[24]][(x & 1) as usize];
+                }
+                r.on_rx(&frame(&f));
+                let _ = pure_ack(&f);
+            }
+        }
+    }
+
+    /// AWDL 데이터의 MSDU: 포트에서 포트로 가는 TCP.
+    fn tcp(ports: [u8; 4], ack: u32, flags: u8, payload: usize) -> Vec<u8> {
+        let mut m = vec![0xaa, 0xaa, 0x03, 0x00, 0x17, 0xf2, 0x08, 0x00, 0, 0, 0, 0, 0, 0, 0x86, 0xdd];
+        let mut ip = [0u8; 40];
+        ip[4..6].copy_from_slice(&(20 + payload as u16).to_be_bytes());
+        ip[6] = 6;
+        m.extend(ip);
+        let mut t = [0u8; 20];
+        t[..4].copy_from_slice(&ports);
+        t[8..12].copy_from_slice(&ack.to_be_bytes());
+        t[12] = 5 << 4;
+        t[13] = flags;
+        m.extend(t);
+        m.extend(vec![0; payload]);
+        m
+    }
+
+    fn qos(msdus: &[Vec<u8>]) -> Vec<u8> {
+        let mut f = vec![0u8; 26];
+        f[0] = 0x88;
+        f[4..10].copy_from_slice(&PHONE);
+        if let [one] = msdus {
+            f.extend(one);
+            return f;
+        }
+        f[24] |= 0x80;
+        for m in msdus {
+            while !(f.len() - 26).is_multiple_of(4) {
+                f.push(0);
+            }
+            f.extend([0u8; 12]);
+            f.extend((m.len() as u16).to_be_bytes());
+            f.extend(m);
+        }
+        f
+    }
+
+    #[test]
+    fn only_acks_of_one_connection_are_merged() {
+        let (a, b) = ([0x22, 0x43, 1, 1], [0x22, 0x43, 2, 2]);
+        const ACK: u8 = 0x10;
+        assert_eq!(pure_ack(&qos(&[tcp(a, 7, ACK, 0)])), Some((7, (PHONE, a))));
+        assert_eq!(pure_ack(&qos(&[tcp(a, 7, ACK, 0), tcp(a, 9, ACK, 0)])), Some((9, (PHONE, a))));
+        // 다른 연결의 ACK나 데이터가 함께 있으면 버려도 되는 프레임이 아닙니다.
+        assert_eq!(pure_ack(&qos(&[tcp(a, 7, ACK, 0), tcp(b, 9, ACK, 0)])), None);
+        assert_eq!(pure_ack(&qos(&[tcp(a, 7, ACK, 0), tcp(a, 7, ACK, 100)])), None);
+        assert_eq!(pure_ack(&qos(&[tcp(a, 7, ACK, 100)])), None);
+        assert_eq!(pure_ack(&qos(&[tcp(a, 7, ACK | 1, 0)])), None);
+    }
 }

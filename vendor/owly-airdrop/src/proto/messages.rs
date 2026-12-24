@@ -37,6 +37,18 @@ fn string(d: &Dict, key: &str) -> Result<Option<String>, Error> {
     }
 }
 
+/// Longest name or model kept, in characters. They come from anyone nearby, before any prompt, and
+/// end up in logs, cards and settings.
+const MAX_NAME: usize = 256;
+
+/// [string], cut to [MAX_NAME].
+fn name(d: &Dict, key: &str) -> Result<Option<String>, Error> {
+    Ok(string(d, key)?.map(|s| match s.char_indices().nth(MAX_NAME) {
+        Some((at, _)) => s[..at].to_string(),
+        None => s,
+    }))
+}
+
 fn data(d: &Dict, key: &str) -> Result<Option<Vec<u8>>, Error> {
     match d.get(key) {
         None => Ok(None),
@@ -64,9 +76,9 @@ impl DiscoverRequest {
         let d = dict(value)?;
         Ok(DiscoverRequest {
             sender_record: data(d, "SenderRecordData")?,
-            sender_computer_name: string(d, "SenderComputerName")?,
-            sender_model_name: string(d, "SenderModelName")?,
-            sender_id: string(d, "SenderID")?,
+            sender_computer_name: name(d, "SenderComputerName")?,
+            sender_model_name: name(d, "SenderModelName")?,
+            sender_id: name(d, "SenderID")?,
         })
     }
 

@@ -186,6 +186,10 @@ impl Hub {
             return;
         }
         let Some(exe) = crate::paths::appleid() else { return };
+        // Apple이 바쁘면 한 번이 5분을 넘기도 합니다: 앞의 것이 끝나야 다음을 돌립니다.
+        if self.renewing.swap(true, Ordering::AcqRel) {
+            return;
+        }
         self.renew_run = Some(Instant::now());
         let roots: Vec<(PathBuf, String)> = crate::paths::apple_id_roots()
             .into_iter()
@@ -196,13 +200,14 @@ impl Hub {
                 (root, label)
             })
             .collect();
-        let events = self.events.clone();
+        let (events, renewing) = (self.events.clone(), self.renewing.clone());
         std::thread::spawn(move || {
             for (root, label) in roots {
                 let status = appleid(&exe, "--refresh", &root);
                 let code = status.as_ref().ok().and_then(|s| s.code()).unwrap_or(1);
                 let _ = events.send(HubEvent::Renewed(code, root, label));
             }
+            renewing.store(false, Ordering::Release);
         });
     }
 }

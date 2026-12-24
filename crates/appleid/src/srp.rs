@@ -21,6 +21,13 @@ fn n() -> BigUint {
     BigUint::parse_bytes(N.as_bytes(), 16).expect("RFC 5054's N")
 }
 
+/// 앞을 0으로 채워 N의 길이(256바이트)로.
+fn padded(bytes: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; 256usize.saturating_sub(bytes.len())];
+    out.extend_from_slice(bytes);
+    out
+}
+
 /// 부분들을 차례로 이은 SHA-256.
 fn h(parts: &[&[u8]]) -> Vec<u8> {
     let mut d = Sha256::new();
@@ -85,7 +92,9 @@ impl Client {
         let mut g_padded = vec![0u8; n_bytes.len()];
         *g_padded.last_mut().expect("N has bytes") = G as u8;
         let k = BigUint::from_bytes_be(&h(&[&n_bytes, &g_padded]));
-        let u = BigUint::from_bytes_be(&h(&[&self.a_pub, &b.to_bytes_be()]));
+        // RFC 5054: u에서만 A와 B를 N의 길이로 채웁니다. 채우지 않으면 앞 바이트가 0인 A나 B(128번에
+        // 한 번)에서 서버와 어긋나 맞는 암호가 거절됩니다.
+        let u = BigUint::from_bytes_be(&h(&[&padded(&self.a_pub), &padded(&b.to_bytes_be())]));
         let x = BigUint::from_bytes_be(&h(&[salt, &h(&[b":", key])]));
         let g = BigUint::from(G);
         // S = (B - k g^x)^(a + u x), 모두 mod N.
@@ -119,13 +128,26 @@ mod tests {
     /// 서버의 계산과 맞습니다.
     #[test]
     fn agrees_with_the_server_side() {
+        agrees(&[7u8; 32]);
+    }
+
+    /// A의 앞 바이트가 0이어도.
+    #[test]
+    fn agrees_when_a_public_value_is_short() {
+        let secret = (0u32..)
+            .map(|i| i.to_be_bytes().repeat(8))
+            .find(|a| Client::with_secret(a).public().len() < 256);
+        agrees(&secret.unwrap());
+    }
+
+    fn agrees(secret: &[u8]) {
         let n = n();
         let g = BigUint::from(G);
         let salt = b"some salt bytes!";
         let key = password_key("correct horse", "s2k", salt, 1000);
         let x = BigUint::from_bytes_be(&h(&[salt, &h(&[b":", &key])]));
         let v = g.modpow(&x, &n);
-        let client = Client::with_secret(&[7u8; 32]);
+        let client = Client::with_secret(secret);
         // 서버: B = k v + g^b, S = (A v^u)^b.
         let n_bytes = n.to_bytes_be();
         let mut g_padded = vec![0u8; n_bytes.len()];
@@ -133,7 +155,7 @@ mod tests {
         let k = BigUint::from_bytes_be(&h(&[&n_bytes, &g_padded]));
         let b_secret = BigUint::from_bytes_be(&[9u8; 32]);
         let b_pub = ((&k * &v) + g.modpow(&b_secret, &n)) % &n;
-        let u = BigUint::from_bytes_be(&h(&[client.public(), &b_pub.to_bytes_be()]));
+        let u = BigUint::from_bytes_be(&h(&[&padded(client.public()), &padded(&b_pub.to_bytes_be())]));
         let s = (BigUint::from_bytes_be(client.public()) * v.modpow(&u, &n)).modpow(&b_secret, &n);
         let server_key = h(&[&s.to_bytes_be()]);
         let proof = client.prove("someone@example.com", &key, salt, &b_pub.to_bytes_be()).unwrap();

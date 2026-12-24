@@ -51,6 +51,8 @@ pub struct AskLine {
     pub model: String,
     /// 무엇인지: "사진 2장".
     pub what: String,
+    /// 보낸 사람이 Apple ID를 증명했습니다 ([crate::ipc::IncomingInfo::apple_id]).
+    pub apple_id: bool,
 }
 
 #[derive(Debug, Clone, Default)]

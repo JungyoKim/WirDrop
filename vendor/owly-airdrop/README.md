@@ -14,6 +14,11 @@ This copy carries changes for Windows and current iPhones, under the same licens
   offered name and saves the file under that name;
 - the receiver driver ends a DVZip upload at the archive's end when iOS leaves the connection
   open without the last chunk (`Config::allow_dvzip_archive_boundary`, `tests/dvzip_boundary.rs`),
-  logs each upload's compression, and reports an upload that stops as `Failed`.
+  logs each upload's compression, and reports an upload that stops as `Failed`;
+- a sender's record is read only from the content Apple signed, with bounded nesting; names from
+  strangers are cut to 256 characters; characters Windows has no room for in a file name become
+  `_`; an accepted request whose sender vanishes is reported; from upstream, the idle time starts
+  over at the answer (#113) and a drained upload's connection closes at once (#157);
+- on Windows each received file gets the mark of a downloaded one (`Zone.Identifier`).
 
 Test with `cargo test --manifest-path vendor/owly-airdrop/Cargo.toml --lib --test dvzip_boundary --test vectors`.

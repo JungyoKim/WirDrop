@@ -113,7 +113,7 @@ fn receive_items(s: &Snapshot) -> Vec<Entry> {
 fn transfer_items(s: &Snapshot) -> Vec<Entry> {
     let mut items = Vec::new();
     for ask in &s.asks {
-        items.push(Entry::sub(format!("{} · {}", ask.sender, ask.what), answers(ask.id)).glyph(device_glyph(Some(&ask.model))));
+        items.push(Entry::sub(format!("{} · {}", ask.sender, ask.what), answers(ask.id, ask.apple_id)).glyph(device_glyph(Some(&ask.model))));
     }
     for sender in &s.receiving {
         items.push(Entry::label(tf!("{sender}에서 받는 중…", "Receiving from {sender}…")).glyph(RECEIVE));
@@ -132,12 +132,13 @@ fn transfer_items(s: &Snapshot) -> Vec<Entry> {
 }
 
 /// 받기 요청에 대한 답들 (카드의 버튼과 같습니다).
-fn answers(id: u64) -> Vec<Entry> {
-    vec![
-        Entry::item(format!("press:accept:{id}"), t!("수락", "Accept")).glyph(CHECK),
-        Entry::item(format!("press:always:{id}"), t!("항상 수락", "Always accept")).glyph(ALWAYS),
-        Entry::item(format!("press:decline:{id}"), t!("거절", "Decline")).glyph(CANCEL),
-    ]
+fn answers(id: u64, apple_id: bool) -> Vec<Entry> {
+    let mut items = vec![Entry::item(format!("press:accept:{id}"), t!("수락", "Accept")).glyph(CHECK)];
+    if apple_id {
+        items.push(Entry::item(format!("press:always:{id}"), t!("항상 수락", "Always accept")).glyph(ALWAYS));
+    }
+    items.push(Entry::item(format!("press:decline:{id}"), t!("거절", "Decline")).glyph(CANCEL));
+    items
 }
 
 /// 아일랜드가 없을 때 아이콘 메뉴에 띄우는 받기 요청 질문: 누가, 무엇을, 그리고 답들.
@@ -148,7 +149,7 @@ pub fn ask_entries(req: &crate::ipc::IncomingInfo) -> Vec<Entry> {
         Entry::label(super::text::wants_to_share(&what)),
         Entry::separator(),
     ];
-    items.extend(answers(req.id));
+    items.extend(answers(req.id, req.apple_id));
     items
 }
 
@@ -166,7 +167,7 @@ pub fn notice_entries(glyph: char, title: &str, detail: &str, buttons: &[(&str, 
 }
 
 /// 파일을 보낼 기기 메뉴: 지금 주변에 있는 기기만 담고, 트레이가 오가는 대로 바꿉니다 (키
-/// "share:<기기 번호>"). 바꿀 때를 알도록 기기와 그 밖에 보여 주는 말도 돌려줍니다.
+/// "share:<기기 이름>"). 바꿀 때를 알도록 기기와 그 밖에 보여 주는 말도 돌려줍니다.
 pub fn share_entries(view: &TrayView, files: &[PathBuf]) -> (Vec<Entry>, Vec<Device>, String) {
     let what = match files {
         [one] => one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -189,8 +190,7 @@ pub fn share_entries(view: &TrayView, files: &[PathBuf]) -> (Vec<Entry>, Vec<Dev
     items.extend(
         devices
             .iter()
-            .enumerate()
-            .map(|(i, d)| Entry::item(format!("share:{i}"), d.name.clone()).glyph(device_glyph(d.model.as_deref()))),
+            .map(|d| Entry::item(format!("share:{}", d.name), d.name.clone()).glyph(device_glyph(d.model.as_deref()))),
     );
     if !note.is_empty() {
         items.push(Entry::label(note.clone()).glyph(if view.ready { SEARCH } else { WARNING }));
@@ -217,7 +217,7 @@ fn people_items(s: &Snapshot) -> Vec<Entry> {
                 label,
                 vec![
                     rule("default", t!("매번 묻기", "Always ask"), Rule::Default),
-                    rule("accept", t!("항상 수락", "Always accept"), Rule::Accept),
+                    rule("accept", t!("항상 수락", "Always accept"), Rule::Accept).enabled(p.proven()),
                     rule("block", t!("차단", "Block"), Rule::Block),
                     Entry::separator(),
                     Entry::item(format!("forget:{i}"), t!("목록에서 지우기", "Remove from list")).glyph(DELETE),

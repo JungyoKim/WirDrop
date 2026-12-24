@@ -373,20 +373,32 @@ fn unpacked(home: &Path) -> bool {
         && home.join(RUNTIME_2010).join("msvcr100.dll").is_file()
 }
 
+/// iCloudSetup.exe를 받는 데 걸려도 되는 시간과, 그사이 아무것도 오지 않아도 되는 시간.
+const DOWNLOAD_WITHIN: std::time::Duration = std::time::Duration::from_secs(3 * 3600);
+const DOWNLOAD_QUIET: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Apple에서 iCloudSetup.exe를 받아 확인하고, 그 안의 MSI 두 개를 Windows 자체의 expand와 msiexec
 /// /a로 home에 풉니다 (파일만: 아무것도 설치하지 않고 관리자도 필요 없습니다).
 async fn unpack_icloud(home: &Path) -> Result<(), String> {
     say!("downloading Apple iCloud for Windows 7.21 (about 160 MB, once)");
     std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
-    let setup = crate::http::client()
+    // 클라이언트의 시간 제한은 내용까지 다 받는 시간이라, 느린 회선에서는 160 MB를 끝내 받지
+    // 못합니다: 여기서는 전체가 아니라 아무것도 오지 않는 시간을 봅니다.
+    let mut answer = crate::http::client()
         .get(ICLOUD_SETUP)
+        .timeout(DOWNLOAD_WITHIN)
         .send()
         .await
         .and_then(|r| r.error_for_status())
-        .map_err(|e| e.to_string())?
-        .bytes()
-        .await
         .map_err(|e| e.to_string())?;
+    let mut setup = Vec::new();
+    while let Some(piece) = tokio::time::timeout(DOWNLOAD_QUIET, answer.chunk())
+        .await
+        .map_err(|_| "the iCloud download stopped")?
+        .map_err(|e| e.to_string())?
+    {
+        setup.extend_from_slice(&piece);
+    }
     let digest: String = Sha256::digest(&setup).iter().map(|b| format!("{b:02x}")).collect();
     if digest != ICLOUD_SETUP_SHA256 {
         return Err("iCloudSetup.exe isn't the one expected".into());
@@ -539,13 +551,21 @@ fn new_device() -> (String, String) {
     (device, hex(&rand::random::<[u8; 32]>()))
 }
 
-/// out 옆의 다른 로그인 폴더들 (WirDrop은 Apple ID마다 apple-ids\<n>에 둡니다).
+/// 이 PC의 다른 로그인 폴더들. WirDrop은 첫 Apple ID를 apple-id에, 그다음부터는 apple-ids\<n>에
+/// 둡니다 (WirDrop.exe의 paths.rs).
 fn sibling_sign_ins(out: &Path) -> impl Iterator<Item = PathBuf> + '_ {
-    out.parent()
-        .and_then(|parent| std::fs::read_dir(parent).ok())
+    const MORE: &str = "apple-ids";
+    let parent = out.parent();
+    let data = if parent.and_then(Path::file_name).is_some_and(|n| n == MORE) {
+        parent.and_then(Path::parent)
+    } else {
+        parent
+    };
+    let first = data.map(|d| d.join("apple-id"));
+    let more = data.and_then(|d| std::fs::read_dir(d.join(MORE)).ok());
+    first
         .into_iter()
-        .flatten()
-        .filter_map(|entry| Some(entry.ok()?.path()))
+        .chain(more.into_iter().flatten().filter_map(|entry| Some(entry.ok()?.path())))
         .filter(move |root| root.is_dir() && root.as_path() != out)
 }
 
@@ -668,6 +688,23 @@ mod tests {
         assert_eq!(device_at(&pc, &two).unwrap(), first);
         assert_eq!(read_device(&pc), Some(first.clone()));
         assert_eq!(read_device(&two.join(SIGN_IN_DEVICE)), Some(first));
+    }
+
+    /// 첫 Apple ID는 apple-ids 밖에 있습니다: 서로를 찾아야 합니다.
+    #[test]
+    fn the_first_sign_in_and_the_others_find_each_other() {
+        let (pc, _, two) = scratch("first");
+        let first = pc.with_file_name("apple-id");
+        std::fs::create_dir_all(&first).unwrap();
+        let device = device_at(&pc, &first).unwrap();
+        std::fs::remove_file(&pc).unwrap();
+        assert_eq!(device_at(&pc, &two).unwrap(), device);
+        assert!(!other_sign_ins(&two));
+        signed_in(&first);
+        assert!(other_sign_ins(&two));
+        assert!(!other_sign_ins(&first));
+        signed_in(&two);
+        assert!(other_sign_ins(&first));
     }
 
     #[test]

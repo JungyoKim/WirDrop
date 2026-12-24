@@ -14,6 +14,9 @@ under **Notification position** in the tray menu.
 ### Receiving
 
 A request with its preview, the transfer with speed and time left, the small pill, and the result.
+**Always Accept** is offered for people whose iPhone proves its Apple ID; anyone can copy a device
+name. Received files are marked as downloaded, so Windows checks a program before it runs and Office
+opens documents in Protected View first.
 
 <img src="../assets/screenshots/en/all-receive.png" alt="Receiving cards" width="480">
 

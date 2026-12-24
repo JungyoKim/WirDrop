@@ -118,7 +118,7 @@ async fn main() {
                     0
                 }
                 Ok(SignedIn::Later) => {
-                    log_line("signed in; the AirDrop token comes later (--refresh)");
+                    log_line("signed in; the AirDrop token or certificate comes later (--refresh)");
                     event(json!({ "ev": "later" }));
                     0
                 }
@@ -149,8 +149,8 @@ async fn main() {
 enum SignedIn {
     /// 이 폴더에 신원과 함께.
     Done(PathBuf),
-    /// 로그인하고 세션도 저장했지만 Apple이 아직 AirDrop 토큰을 주지 않았습니다: --refresh가 저장된
-    /// 세션으로 토큰과 인증서를 받습니다.
+    /// 로그인하고 세션도 저장했지만 AirDrop 토큰이나 인증서를 아직 못 받았습니다: --refresh가 저장된
+    /// 것으로 마저 받습니다.
     Later,
 }
 
@@ -184,16 +184,29 @@ async fn sign_in(out: &Path, request: Value) -> Result<SignedIn, String> {
         },
         None => say!("no PET from the sign-in, so no iCloud contacts"),
     }
+    let before = std::fs::read(out.join(SESSION)).ok();
     save_session(out, &session)?;
     let token = match gsa::airdrop_token(&session, &mut anisette).await {
         Ok(token) => token,
         // 로그인은 끝났고 세션도 저장했습니다. 토큰만 늦는 것이면 갱신이 마저 받아 옵니다.
         Err(gsa::Fault::Busy(_) | gsa::Fault::Unreachable(_)) => return Ok(SignedIn::Later),
-        Err(e) => return Err(format!("Apple didn't give the AirDrop token: {e}")),
+        Err(e) => {
+            // 실패라고 말한 로그인의 세션을 남기면 메뉴에는 없는데 "이미 로그인됨"이 되고, 갱신이 몇
+            // 시간마다 다시 시도합니다: 로그인하기 전으로 되돌립니다.
+            let _ = match before {
+                Some(bytes) => std::fs::write(out.join(SESSION), bytes),
+                None => std::fs::remove_file(out.join(SESSION)),
+            };
+            return Err(format!("Apple didn't give the AirDrop token: {e}"));
+        }
     };
     secret::write(&out.join(APP_TOKEN), token.as_bytes())?;
     let dir = out.join("identity");
-    aidc::Aidc::new(&token).issue(&dir, &model, &mut anisette).await?;
+    if let Err(e) = aidc::Aidc::new(&token).issue(&dir, &model, &mut anisette).await {
+        // 로그인도 토큰도 됐고 인증서만 못 받았습니다: 저장된 토큰으로 갱신이 마저 받아 옵니다.
+        say!("no certificate yet: {e}");
+        return Ok(SignedIn::Later);
+    }
     if let Err(e) = contacts::sync(out).await {
         say!("contacts not read: {e}");
     }

@@ -188,7 +188,9 @@ async fn dav(method: &str, url: &str, auth: &str, depth: &str, body: &str) -> Re
         .await
         .map_err(|e| e.to_string())?;
     let status = res.status().as_u16();
-    Ok((status, res.text().await.unwrap_or_default()))
+    // 받다 끊긴 답을 빈 주소록으로 여기면 저장된 해시를 지우게 됩니다.
+    let text = res.text().await.map_err(|e| e.to_string())?;
+    Ok((status, text))
 }
 
 fn absolute(base: &str, href: &str) -> String {
@@ -243,16 +245,26 @@ async fn identifiers(dsid: &str, token: &str) -> Result<(usize, Vec<(bool, Strin
     }
     let cards_q = r#"<?xml version="1.0" encoding="utf-8"?><c:addressbook-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav"><d:prop><c:address-data/></d:prop></c:addressbook-query>"#;
     let (mut cards, mut ids) = (0, Vec::new());
+    let (mut read, mut refused) = (false, 0);
     for book in books {
         let (status, xml) = dav("REPORT", &book, &auth, "1", cards_q).await?;
         if status != 207 {
             say!("address book read failed: HTTP {status}");
+            // 잠깐의 오류면 저장된 해시를 그대로 두고 다음에 다시 읽습니다.
+            if status >= 500 || matches!(status, 401 | 408 | 429) {
+                return Err(format!("address book HTTP {status}"));
+            }
+            refused = status;
             continue;
         }
+        read = true;
         for card in elements(&xml, "address-data") {
             cards += 1;
             ids.extend(card_identifiers(&unescape(card)));
         }
+    }
+    if !read {
+        return Err(format!("no address book could be read (HTTP {refused})"));
     }
     Ok((cards, ids, name))
 }

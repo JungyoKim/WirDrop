@@ -102,7 +102,7 @@ impl Account {
     pub fn contact(&self, sender_record: Option<&[u8]>, account: Option<&str>) -> bool {
         let (Some(record), Some(_)) = (sender_record, account) else { return false };
         let contacts = self.read().contacts.clone();
-        contacts.is_some_and(|set| record_hashes(record).iter().any(|h| set.contains(h)))
+        contacts.is_some_and(|set| signed_part(record).is_some_and(|r| record_hashes(&r).iter().any(|h| set.contains(h))))
     }
 
     /// What a sender with this record and proven account is to this account, if anything. Only
@@ -223,6 +223,19 @@ pub fn record_account(sender_record: Option<&[u8]>) -> Option<String> {
         let _ = sender_record;
         None
     }
+}
+
+/// The part of a sender's record that Apple signed. The rest is the sender's to fill, so hashes
+/// read from the raw bytes could be ones it made up to pass for a contact.
+#[cfg(all(feature = "verify", not(test)))]
+fn signed_part(record: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
+    super::verify::signed_content(record).map(Into::into)
+}
+
+/// The tests' records aren't signed. Without "verify" nobody is proven, so this is never asked.
+#[cfg(not(all(feature = "verify", not(test))))]
+fn signed_part(record: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
+    Some(record.into())
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {

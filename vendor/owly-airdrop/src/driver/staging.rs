@@ -79,7 +79,9 @@ impl Staging {
         options.write(true).create_new(true);
         #[cfg(unix)]
         options.mode(0o644);
-        self.file = Some(BufWriter::with_capacity(WRITE_BUF, options.open(path).await?));
+        self.file = Some(BufWriter::with_capacity(WRITE_BUF, options.open(&path).await?));
+        #[cfg(windows)]
+        mark_downloaded(&path).await;
         Ok(())
     }
 
@@ -120,6 +122,19 @@ impl Staging {
         .await
         .map_err(io::Error::other)?
         // `self.dir` is dropped here, removing staging and anything left in it.
+    }
+}
+
+/// Says the file came from another computer, as browsers do and as macOS quarantines what AirDrop
+/// brings: SmartScreen checks a program before it runs, and Office opens a document read-only. The
+/// mark is a stream of the file, so it's there before the file is at its destination and moves
+/// along. A disk with no streams (FAT, some network shares) goes without.
+#[cfg(windows)]
+async fn mark_downloaded(path: &Path) {
+    let mut stream = path.as_os_str().to_os_string();
+    stream.push(":Zone.Identifier");
+    if let Err(e) = fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n").await {
+        tracing::debug!("no download mark on {}: {e}", path.display());
     }
 }
 
@@ -209,10 +224,19 @@ mod tests {
             std::fs::read(dest.path().join("same/user.txt")).unwrap(),
             b"original"
         );
-        assert_eq!(
-            std::fs::read(dest.path().join("same (1)/new.txt")).unwrap(),
-            b"new"
-        );
+        let new = dest.path().join("same (1)/new.txt");
+        assert_eq!(std::fs::read(&new).unwrap(), b"new");
+        // Marked as from another computer, still after the move. Temp may be on a disk without
+        // streams, where std::fs::write above it fails too.
+        #[cfg(windows)]
+        {
+            let stream = |p: &Path| format!("{}:Zone.Identifier", p.display());
+            let probe = dest.path().join("same/user.txt");
+            if std::fs::write(stream(&probe), b"x").is_ok() {
+                let mark = std::fs::read_to_string(stream(&new)).unwrap();
+                assert!(mark.contains("ZoneId=3"), "{mark}");
+            }
+        }
     }
 
     // spec: SEC-1, SEC-2

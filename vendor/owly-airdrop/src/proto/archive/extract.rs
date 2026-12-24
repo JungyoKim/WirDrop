@@ -31,7 +31,7 @@ impl RelPath {
         if rest.is_empty() || name.len() > MAX_PATH {
             return Err(PathError(name.into()));
         }
-        let components: Vec<String> = rest.split('/').map(String::from).collect();
+        let components: Vec<String> = rest.split('/').map(for_this_os).collect();
         if components.iter().all(|c| is_component(c)) {
             Ok(RelPath(components))
         } else {
@@ -41,7 +41,7 @@ impl RelPath {
 
     /// A single component, such as a `FileName`.
     pub fn file_name(name: &str) -> Result<Self, PathError> {
-        let name = nfc(name);
+        let name = for_this_os(&nfc(name));
         if is_component(&name) && name.len() <= MAX_PATH {
             Ok(RelPath(vec![name]))
         } else {
@@ -75,6 +75,28 @@ impl fmt::Display for RelPath {
 /// `name` in Unicode Normalization Form C.
 pub fn nfc(name: &str) -> String {
     name.nfc().collect()
+}
+
+/// `c` as this system can hold it. Windows has no `<>:"|?*` in names, drops a trailing dot or
+/// space, and keeps a few names for devices, all of which iPhones allow (`What is X?.pdf`,
+/// `12:30.m4a`): those become `_`, the same way in the `/Ask` and in the archive. `.` and `..` stay
+/// as they are, to be refused.
+fn for_this_os(c: &str) -> String {
+    if !cfg!(windows) || c.is_empty() || c == "." || c == ".." || is_windows_name(c) {
+        return c.into();
+    }
+    let mut out: String = c
+        .chars()
+        .map(|ch| if matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*') { '_' } else { ch })
+        .collect();
+    if out.ends_with(['.', ' ']) {
+        out.pop();
+        out.push('_');
+    }
+    if !is_windows_name(&out) {
+        out.insert(0, '_');
+    }
+    out
 }
 
 fn is_component(c: &str) -> bool {
@@ -362,6 +384,36 @@ mod tests {
             uid: 0,
             gid: 0,
             mtime: 0,
+        }
+    }
+
+    /// Names iPhones allow and Windows doesn't are saved under the nearest one it does, and the
+    /// archive's entry still matches the item that was offered.
+    #[cfg(windows)]
+    #[test]
+    fn names_windows_cannot_hold_are_replaced() {
+        for (from, to) in [
+            ("What is X?.pdf", "What is X_.pdf"),
+            ("12:30.m4a", "12_30.m4a"),
+            ("a<b>\"c\"|d*.txt", "a_b__c__d_.txt"),
+            ("ends in a dot.", "ends in a dot_"),
+            ("ends in a space ", "ends in a space_"),
+            ("con", "_con"),
+            ("NUL.txt", "_NUL.txt"),
+            ("C:x", "C_x"),
+            ("회의 메모.txt", "회의 메모.txt"),
+        ] {
+            assert_eq!(RelPath::file_name(from).unwrap().last(), to);
+            assert_eq!(RelPath::parse(&format!("./{from}")).unwrap().last(), to);
+        }
+        let mut r = rules(&[("./What is X?.pdf", false)]);
+        assert_eq!(
+            r.check(&entry("./What is X?.pdf", MODE_FILE | 0o644, 3)),
+            Ok(Item::File(RelPath::file_name("What is X_.pdf").unwrap()))
+        );
+        // Still no way out of the folder.
+        for bad in ["..", "../x", "a/../b", "/x", r"a\b", r"..\x", ""] {
+            assert!(RelPath::parse(bad).is_err(), "{bad:?}");
         }
     }
 

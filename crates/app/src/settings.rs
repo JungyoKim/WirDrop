@@ -54,6 +54,12 @@ pub struct Person {
 }
 
 impl Person {
+    /// Apple ID를 증명한 사람입니다 ([crate::record::person_key] 참고). 아니면 기기 이름과 모델로만 알고,
+    /// 그것은 누구나 똑같이 댈 수 있으므로 "항상 수락"을 두지 않습니다.
+    pub fn proven(&self) -> bool {
+        self.key.starts_with("apple:")
+    }
+
     /// 메뉴에 쓸 기기 이름들: 다른 기기가 보내기 전까지는 마지막으로 보낸 기기 하나.
     pub fn device_names(&self) -> String {
         if self.devices.len() > 1 {
@@ -112,12 +118,18 @@ const MAX_RECENT: usize = 6;
 
 impl Settings {
     pub fn load() -> Settings {
-        let mut settings: Settings = std::fs::read_to_string(crate::paths::settings_file())
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let text = std::fs::read_to_string(crate::paths::settings_file()).unwrap_or_default();
+        Settings::parse(&text)
+    }
+
+    fn parse(text: &str) -> Settings {
+        let mut settings: Settings = serde_json::from_str(text).unwrap_or_default();
         // 예전 목록의 모델: 다시 고릅니다.
         settings.model = settings.model.filter(|m| MODELS.iter().any(|(id, _)| id == m));
+        // 0.2.14까지는 이름으로만 아는 기기도 "항상 수락"으로 둘 수 있었습니다: 다시 묻습니다.
+        for p in settings.people.iter_mut().filter(|p| !p.proven() && p.rule == Rule::Accept) {
+            p.rule = Rule::Default;
+        }
         settings
     }
 
@@ -165,7 +177,9 @@ impl Settings {
     }
 
     pub fn set_rule(&mut self, key: &str, rule: Rule) {
-        if let Some(p) = self.people.iter_mut().find(|p| p.key == key) {
+        if let Some(p) = self.people.iter_mut().find(|p| p.key == key)
+            && (p.proven() || rule != Rule::Accept)
+        {
             p.rule = rule;
         }
     }
@@ -194,4 +208,27 @@ pub fn now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_proven_apple_id_is_always_accepted() {
+        let person = |key: &str, rule: &str| format!(r#"{{"key":"{key}","name":"iPhone","model":"iPhone","rule":"{rule}"}}"#);
+        let people = [
+            person("device:iPhone|iPhone", "accept"),
+            person("device:Bad|iPhone", "block"),
+            person("apple:1", "accept"),
+        ];
+        let mut s = Settings::parse(&format!(r#"{{"people":[{}]}}"#, people.join(",")));
+        let rules = |s: &Settings| s.people.iter().map(|p| p.rule).collect::<Vec<_>>();
+        assert_eq!(rules(&s), [Rule::Default, Rule::Block, Rule::Accept]);
+        s.set_rule("device:iPhone|iPhone", Rule::Accept);
+        s.set_rule("apple:1", Rule::Default);
+        assert_eq!(rules(&s), [Rule::Default, Rule::Block, Rule::Default]);
+        s.set_rule("apple:1", Rule::Accept);
+        assert_eq!(s.people[2].rule, Rule::Accept);
+    }
 }

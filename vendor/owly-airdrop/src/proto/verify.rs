@@ -36,7 +36,7 @@ pub fn tls_account(chain: &[CertificateDer<'_>]) -> Option<String> {
 
 /// The altDsID of a validation record Apple signed, or None.
 pub fn record_account(record: &[u8]) -> Option<String> {
-    signed_by_apple(record).then(|| super::apple_id::alt_dsid(record)).flatten()
+    super::apple_id::alt_dsid(&signed_content(record)?)
 }
 
 fn chains_to_apple(leaf: &CertificateDer<'_>, intermediates: &[CertificateDer<'_>], usage: impl webpki::ExtendedKeyUsageValidator) -> bool {
@@ -57,27 +57,27 @@ impl webpki::ExtendedKeyUsageValidator for AnyUsage {
 
 /// The CMS SignedData of a validation record checks out: its message digest is the content's,
 /// the signature over the signed attributes is the signer certificate's, and that certificate is
-/// Apple's record-signing one.
-fn signed_by_apple(record: &[u8]) -> bool {
-    let Some((content_info, _)) = ber::read(record) else { return false };
+/// Apple's record-signing one. Then the content it signed, or None. Whatever is read from a
+/// sender's record has to come from this: the record around it is the sender's to fill, so a value
+/// found in the raw bytes may be one it put there.
+pub fn signed_content(record: &[u8]) -> Option<Vec<u8>> {
+    let (content_info, _) = ber::read(record)?;
     let mut parts = ber::children(content_info.content);
-    if parts.next().map(|o| o.content) != Some(OID_SIGNED_DATA) {
-        return false;
+    if parts.next()?.content != OID_SIGNED_DATA {
+        return None;
     }
-    let Some(explicit) = parts.next() else { return false };
-    let Some(signed_data) = ber::children(explicit.content).next() else { return false };
+    let explicit = parts.next()?;
+    let signed_data = ber::children(explicit.content).next()?;
     let fields: Vec<ber::Tlv<'_>> = ber::children(signed_data.content).collect();
-    let Some(encap) = fields.iter().find(|f| f.tag == 0x30) else { return false };
-    let Some(content) = ber::children(encap.content).nth(1).and_then(|e| ber::children(e.content).next()).map(|o| ber::octets(&o)) else {
-        return false;
-    };
+    let encap = fields.iter().find(|f| f.tag == 0x30)?;
+    let content = ber::octets(&ber::children(encap.content).nth(1).and_then(|e| ber::children(e.content).next())?)?;
     let certs: Vec<CertificateDer<'_>> = fields
         .iter()
         .find(|f| f.tag == 0xa0)
         .map(|c| ber::children(c.content).map(|t| CertificateDer::from(t.raw)).collect())
         .unwrap_or_default();
-    let Some(signer_infos) = fields.iter().rev().find(|f| f.tag == 0x31) else { return false };
-    ber::children(signer_infos.content).any(|si| signer_ok(&si, &content, &certs))
+    let signer_infos = fields.iter().rev().find(|f| f.tag == 0x31)?;
+    ber::children(signer_infos.content).any(|si| signer_ok(&si, &content, &certs)).then_some(content)
 }
 
 fn signer_ok(signer_info: &ber::Tlv<'_>, content: &[u8], certs: &[CertificateDer<'_>]) -> bool {
@@ -87,7 +87,7 @@ fn signer_ok(signer_info: &ber::Tlv<'_>, content: &[u8], certs: &[CertificateDer
         fields.get(2).and_then(|a| ber::children(a.content).next()).map(|o| o.content),
         fields.iter().find(|f| f.tag == 0xa0),
         fields.iter().skip(3).find(|f| f.tag == 0x30).and_then(|a| ber::children(a.content).next()).map(|o| o.content),
-        fields.iter().rev().find(|f| f.tag == 0x04).map(ber::octets),
+        fields.iter().rev().find(|f| f.tag == 0x04).and_then(ber::octets),
     ) else {
         return false;
     };
@@ -98,7 +98,7 @@ fn signer_ok(signer_info: &ber::Tlv<'_>, content: &[u8], certs: &[CertificateDer
     };
     let declared = ber::children(attrs.content).find_map(|attr| {
         let mut a = ber::children(attr.content);
-        (a.next()?.content == OID_MESSAGE_DIGEST).then(|| a.next().and_then(|set| ber::children(set.content).next()).map(|o| ber::octets(&o)))?
+        (a.next()?.content == OID_MESSAGE_DIGEST).then(|| a.next().and_then(|set| ber::children(set.content).next()).and_then(|o| ber::octets(&o)))?
     });
     if declared.as_deref() != Some(digest.as_ref()) {
         return false;
@@ -159,6 +159,10 @@ fn cn(name: &ber::Tlv<'_>) -> Option<String> {
 
 /// Just enough BER for CMS (Apple's records use indefinite lengths) and DER certificates.
 mod ber {
+    /// Deepest nesting followed. Real records nest a handful of levels; a sender's bytes could nest
+    /// millions, and each level takes stack.
+    const MAX_DEPTH: usize = 32;
+
     #[derive(Clone, Copy, Debug)]
     pub struct Tlv<'a> {
         pub tag: u8,
@@ -190,6 +194,14 @@ mod ber {
 
     /// The element at the start of input, and what follows it.
     pub fn read(input: &[u8]) -> Option<(Tlv<'_>, &[u8])> {
+        read_at(input, 0)
+    }
+
+    /// [read], inside depth elements of indefinite length.
+    fn read_at(input: &[u8], depth: usize) -> Option<(Tlv<'_>, &[u8])> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
         let tag = *input.first()?;
         if tag & 0x1f == 0x1f {
             return None;
@@ -223,7 +235,7 @@ mod ber {
                         let content = &input[header..header + content_len];
                         return Some((Tlv { tag, content, raw: &input[..end], indefinite: true }, &input[end..]));
                     }
-                    let (_, after) = read(rest)?;
+                    let (_, after) = read_at(rest, depth + 1)?;
                     rest = after;
                 }
             }
@@ -238,12 +250,19 @@ mod ber {
         })
     }
 
-    /// An OCTET STRING's bytes, joining the pieces of a constructed one.
-    pub fn octets(t: &Tlv<'_>) -> Vec<u8> {
+    /// An OCTET STRING's bytes, joining the pieces of a constructed one. None if its pieces nest
+    /// too deep.
+    pub fn octets(t: &Tlv<'_>) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        join(t, 0, &mut out).then_some(out)
+    }
+
+    fn join(t: &Tlv<'_>, depth: usize, out: &mut Vec<u8>) -> bool {
         if t.tag & 0x20 == 0 {
-            return t.content.to_vec();
+            out.extend_from_slice(t.content);
+            return true;
         }
-        children(t.content).flat_map(|c| octets(&c)).collect()
+        depth < MAX_DEPTH && children(t.content).all(|c| join(&c, depth + 1, out))
     }
 }
 
@@ -282,8 +301,28 @@ mod tests {
         let (seq, rest) = ber::read(&ber).unwrap();
         assert!(rest.is_empty());
         let s = ber::children(seq.content).next().unwrap();
-        assert_eq!(ber::octets(&s), b"abc");
+        assert_eq!(ber::octets(&s).unwrap(), b"abc");
         // The outer header becomes definite over its 11 content bytes.
         assert_eq!(seq.der_definite().unwrap()[..2], [0x30, 11]);
+    }
+
+    /// A few megabytes of opening headers from a stranger's /Discover: refused, not followed down
+    /// until the stack runs out.
+    #[test]
+    fn refuses_endless_nesting() {
+        let indefinite = [0x30, 0x80].repeat(1 << 20);
+        assert!(ber::read(&indefinite).is_none());
+        assert_eq!(record_account(&indefinite), None);
+        // The same with definite lengths, which only octets follows down.
+        let mut nested = vec![0x04, 0x01, b'x'];
+        for _ in 0..20_000 {
+            let n = nested.len() as u32;
+            let mut outer = vec![0x24, 0x84];
+            outer.extend(n.to_be_bytes());
+            outer.append(&mut nested);
+            nested = outer;
+        }
+        let (t, _) = ber::read(&nested).unwrap();
+        assert_eq!(ber::octets(&t), None);
     }
 }
