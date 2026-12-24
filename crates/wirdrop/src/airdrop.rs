@@ -302,7 +302,7 @@ pub struct Discovery {
     accounts: Arc<[Account]>,
     interface: Interface,
     found: mpsc::Sender<Discovered>,
-    /// BLE 광고가 켜져 있습니다: 그때만 AWDL 상대를 두드립니다.
+    /// 받는 기기를 찾는 중입니다 ([Discovery::set_wake]): 그때만 AWDL 상대를 두드립니다.
     waking: watch::Sender<bool>,
     seen: Arc<Mutex<Seen>>,
     knock: Option<JoinHandle<()>>,
@@ -399,7 +399,7 @@ impl Discovery {
         Ok(discovery)
     }
 
-    /// mDNS에 안 보이는 상대 가운데서도 받는 기기를 찾습니다 (owly DISC-5). BLE 광고가 켜져 있는
+    /// mDNS에 안 보이는 상대 가운데서도 받는 기기를 찾습니다 (owly DISC-5). 찾는
     /// 동안 AWDL 상대마다 링크 로컬 주소로 /Discover를 보내고, 답할 때까지 [KNOCK_EVERY]마다 다시
     /// 보냅니다. 광고로 깨어난 폰은 _airdrop._tcp를 우리가 듣는 mDNS에 싣지 않을 수 있지만 (Apple
     /// 기기는 AWDL 자체 프레임에 싣기도 합니다) /Discover는 받습니다. peers는 링크의 것입니다
@@ -420,8 +420,9 @@ impl Discovery {
         self.knock = Some(tokio::spawn(task));
     }
 
-    /// 폰 깨우기를 켜거나 끕니다: 화면이 켜진 주변 iPhone이 AirDrop을 켜게 하는 BLE 광고. 찾은 받는
-    /// 기기는 어느 쪽이든 떠날 때까지 목록에 남습니다.
+    /// 폰 깨우기를 켜거나 끕니다: 화면이 켜진 주변 iPhone이 AirDrop을 켜게 하는 BLE 광고. 광고를 못 해도
+    /// (Bluetooth가 없거나 꺼진 PC) 상대 두드리기는 합니다: 폰에서 AirDrop을 직접 열어 두었으면
+    /// 답합니다. 찾은 받는 기기는 어느 쪽이든 떠날 때까지 목록에 남습니다.
     pub async fn set_wake(&mut self, on: bool) {
         if !on {
             self.wake = None;
@@ -443,12 +444,12 @@ impl Discovery {
                 None
             }
         };
-        self.waking.send_replace(self.wake.is_some());
+        self.waking.send_replace(true);
     }
 
-    /// BLE 광고가 켜져 있습니다.
+    /// 찾는 중입니다: [Discovery::set_wake]로 켠 뒤 아직 끄지 않았습니다 (BLE 광고는 못 했을 수 있습니다).
     pub fn waking(&self) -> bool {
-        self.wake.is_some()
+        *self.waking.borrow()
     }
 
     /// 다음으로 찾았거나 잃은 받는 기기. 찾기가 멈추면 None. 취소해도 안전해 select! 반복문에 둘 수
@@ -639,7 +640,7 @@ struct Knocked {
     misses: u32,
 }
 
-/// BLE 광고가 켜져 있는 동안 mDNS에 안 보인 AWDL 상대를 두드리고 ([Discovery::knock_peers] 참고),
+/// 찾는 동안 mDNS에 안 보인 AWDL 상대를 두드리고 ([Discovery::knock_peers] 참고),
 /// 띄운 것은 연결을 받지 않을 때까지 확인합니다. Discovery가 사라지면 끝납니다.
 async fn knock_loop(
     mut peers: watch::Receiver<Vec<PeerInfo>>,

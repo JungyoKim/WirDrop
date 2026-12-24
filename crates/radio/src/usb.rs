@@ -41,8 +41,17 @@ pub struct UsbId {
 impl UsbId {
     /// TP-Link Archer T3U Nano (RTL8812BU).
     pub const T3U_NANO: UsbId = UsbId { vid: 0x2357, pid: 0x012e };
+    /// TP-Link Archer T3U Plus (RTL8812BU, USB 3). 실험: 아직 실물로 확인하지 않았습니다.
+    pub const T3U_PLUS: UsbId = UsbId { vid: 0x2357, pid: 0x0138 };
     /// Realtek RTL8912AU의 기본 ID (ipTIME BE6500UA 등).
     pub const RTL8912AU: UsbId = UsbId { vid: 0x0bda, pid: 0x8912 };
+    /// 다룰 수 있는 어댑터. 여럿이 꽂혀 있으면 앞의 것을 씁니다 (WirDrop.exe의 win::ADAPTERS와 같은 순서).
+    pub const SUPPORTED: [UsbId; 3] = [UsbId::RTL8912AU, UsbId::T3U_NANO, UsbId::T3U_PLUS];
+
+    /// 꽂혀 있고 WinUSB에 묶인 지원 어댑터 가운데 [UsbId::SUPPORTED]에서 가장 앞의 것.
+    pub fn plugged() -> Option<UsbId> {
+        UsbId::SUPPORTED.into_iter().find(|&id| Usb::present(id))
+    }
 }
 
 /// 어댑터의 WinUSB 인터페이스.
@@ -54,7 +63,6 @@ pub struct Usb {
     pub bulk_ins: Vec<u8>,
     /// 서술자 순서대로의 벌크 OUT 엔드포인트 (rtw88의 out_ep[]).
     pub bulk_out: Vec<u8>,
-    pub high_speed: bool,
     /// 벌크 IN의 최대 패킷 크기: 1024면 USB 3 (SuperSpeed), 512면 USB 2 (High Speed).
     pub max_packet: u16,
     /// 제어 전송은 아래의 8822B 특이점 때문에 레지스터 접근 하나를 두 단계로 나릅니다. 한 번에
@@ -188,7 +196,6 @@ impl Usb {
                 bulk_in: 0,
                 bulk_ins: Vec::new(),
                 bulk_out: Vec::new(),
-                high_speed: true,
                 max_packet: 0,
                 ctrl: Mutex::new(()),
                 out: Mutex::new(None),
@@ -204,7 +211,6 @@ impl Usb {
                 if pipe.PipeId & 0x80 != 0 {
                     usb.bulk_in = pipe.PipeId;
                     usb.bulk_ins.push(pipe.PipeId);
-                    usb.high_speed = pipe.MaximumPacketSize >= 512;
                     usb.max_packet = pipe.MaximumPacketSize;
                 } else {
                     usb.bulk_out.push(pipe.PipeId);

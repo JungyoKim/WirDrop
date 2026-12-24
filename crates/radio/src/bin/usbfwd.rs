@@ -13,11 +13,12 @@
 //!
 //!     usbfwd --mac aa:bb:cc:dd:ee:ff [--port 7770] [--peer 127.0.0.1:7771] [--channel 149]
 //!            [--bw 20|40|80] [--stop-file PATH]
+//!     usbfwd --identify             RTL8822BU 어댑터의 칩과 efuse만 읽어 적고 끝냄 (펌웨어도 무선도 안 켬)
 //!
 //! 환경 변수:
 //!
-//!     USBFWD_VID / USBFWD_PID       어댑터 (기본: 꽂혀 있는 것, RTL8912AU 0bda:8912가 먼저, 아니면
-//!                                   2357:012e TP-Link Archer T3U Nano)
+//!     USBFWD_VID / USBFWD_PID       어댑터 (기본: 꽂혀 있는 것, RTL8912AU 0bda:8912, TP-Link Archer
+//!                                   T3U Nano 2357:012e, T3U Plus 2357:0138 순서)
 //!     USBFWD_COUNTRY=KR             RTL8912AU 송신 출력 한도의 나라 (ISO 3166 두 글자)
 //!     USBFWD_RETRY_LIMIT            유니캐스트 프레임의 하드웨어 재전송 횟수 (기본 8, RTL8912AU 32)
 //!     USBFWD_TX_POWER               모든 속도에 쓰는 고정 TXAGC 지수
@@ -67,7 +68,7 @@ use std::time::{Duration, Instant};
 
 use wirdrop_radio::dm::{Dm, rssi_of};
 use wirdrop_radio::radio::{AWDL_BSSID, C2h, RATE_CODES, mac_str, rate_name, rate_streams};
-use wirdrop_radio::rtl8822b::{RXERR_MAC_DROP, RXERR_VHT_OK};
+use wirdrop_radio::rtl8822b::{RXERR_MAC_DROP, RXERR_VHT_OK, Rtl8822b};
 use wirdrop_radio::{Config, Radio, RxFrame, TxFrame, TxRate, Usb, UsbId, rtl8922a};
 
 macro_rules! log {
@@ -1637,8 +1638,74 @@ fn parse_mac(s: &str) -> Option<[u8; 6]> {
     (m[0] & 1 == 0).then_some(m)
 }
 
+/// 환경 변수로 고른 어댑터.
+fn chosen() -> Option<UsbId> {
+    Some(UsbId {
+        vid: env_num("USBFWD_VID")?,
+        pid: env_num("USBFWD_PID")?,
+    })
+}
+
+/// 환경 변수로 고른 것, 아니면 꽂혀 있는 것. 막 꽂은 어댑터는 WinUSB가 잡을 때까지 3초까지 기다립니다.
+fn adapter() -> UsbId {
+    let t = Instant::now();
+    loop {
+        if let Some(id) = chosen().or_else(UsbId::plugged) {
+            return id;
+        }
+        if t.elapsed() >= Duration::from_secs(3) {
+            return UsbId::T3U_NANO;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// --identify: 새 어댑터가 드라이버에 맞는지 보내기 전에 봅니다. MAC 전원만 켜 efuse를 읽고 다시 끄므로
+/// 펌웨어, RF, 보정은 시작하지 않습니다. 공개 이슈에 붙일 출력이라 MAC 주소와 efuse 원본은 적지 않습니다.
+fn identify() -> io::Result<()> {
+    let id = chosen()
+        .or_else(|| [UsbId::T3U_NANO, UsbId::T3U_PLUS].into_iter().find(|&id| Usb::present(id)))
+        .ok_or_else(|| io::Error::other("no RTL8822BU adapter bound to WinUSB"))?;
+    if rtl8922a::USB_IDS.contains(&id) {
+        return Err(io::Error::other("--identify is for RTL8822BU adapters"));
+    }
+    let usb = Usb::open(id)?;
+    println!("adapter      {:04x}:{:04x}", id.vid, id.pid);
+    println!(
+        "usb          {}-byte bulk packets ({}), {} bulk IN, {} bulk OUT",
+        usb.max_packet,
+        if usb.max_packet >= 1024 { "USB 3" } else { "USB 2" },
+        usb.bulk_ins.len(),
+        usb.bulk_out.len()
+    );
+    let mut chip = Rtl8822b::new(usb)?;
+    println!("chip         cut {}, {}T{}R", (b'A' + chip.cut) as char, chip.rf_paths, chip.rf_paths);
+    let read = chip.power_on().and_then(|()| chip.read_efuse());
+    let off = chip.power_off();
+    read?;
+    off?;
+    let e = &chip.efuse;
+    println!(
+        "board        RFE type {} ({}), option 0x{:02x}, PA 0x{:02x}, 5 GHz LNA 0x{:02x}",
+        e.rfe_option,
+        if e.rfe_supported() { "supported" } else { "not supported" },
+        e.rf_board_option,
+        e.pa_type,
+        e.lna_type_5g
+    );
+    println!("calibration  crystal 0x{:02x}, thermal {}", e.crystal_cap, e.thermal_meter);
+    println!("tx power     channel 149 base {} / {}", e.tx_base_149[0], e.tx_base_149[1]);
+    println!(
+        "channel plan 0x{:02x}, USB 3 switch {}",
+        e.channel_plan,
+        if e.usb_mode_switch { "allowed" } else { "off" }
+    );
+    Ok(())
+}
+
 fn usage() -> io::Error {
     eprintln!("usage: usbfwd --mac aa:bb:cc:dd:ee:ff [--port 7770] [--peer 127.0.0.1:7771] [--channel 149] [--bw 80] [--stop-file PATH]");
+    eprintln!("       usbfwd --identify");
     io::Error::other("bad arguments")
 }
 
@@ -1759,6 +1826,9 @@ fn main() {
 }
 
 fn run() -> io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--identify") {
+        return identify();
+    }
     // Windows는 타이머 틱 단위(기본 15.6 ms)로 잠듭니다. 올리기와 ACK 간격 조절기는 둘 다 µs 단위로
     // 기다립니다.
     // SAFETY: 평범한 호출.
@@ -1789,12 +1859,7 @@ fn run() -> io::Result<()> {
         log!("--mac must be a unicast aa:bb:cc:dd:ee:ff");
         usage()
     })?;
-    // 어댑터: 환경 변수로 고른 것, 아니면 꽂혀 있는 RTL8912AU, 아니면 T3U Nano.
-    let usb = match (env_num("USBFWD_VID"), env_num("USBFWD_PID")) {
-        (Some(vid), Some(pid)) => UsbId { vid, pid },
-        _ if Usb::present(UsbId::RTL8912AU) => UsbId::RTL8912AU,
-        _ => UsbId::T3U_NANO,
-    };
+    let usb = adapter();
     let rtw89 = rtl8922a::USB_IDS.contains(&usb);
     if !([20, 40, 80].contains(&bw) || rtw89 && bw == 160) {
         return Err(usage());

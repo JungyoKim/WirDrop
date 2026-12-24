@@ -12,11 +12,12 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, w};
 
-/// usbfwd가 다룰 수 있는 USB 어댑터: 제조사, 제품, 이름. 둘 다 꽂혀 있으면 앞의 것을 씁니다
-/// (usbfwd도 RTL8912AU를 먼저 고릅니다).
+/// usbfwd가 다룰 수 있는 USB 어댑터: 제조사, 제품, 이름. 여럿이 꽂혀 있으면 앞의 것을 씁니다
+/// (usbfwd도 같은 순서로 고릅니다: UsbId::SUPPORTED).
 pub const ADAPTERS: &[(u16, u16, &str)] = &[
     (0x0bda, 0x8912, "Realtek RTL8912AU (ipTIME BE6500UA)"),
     (0x2357, 0x012e, "TP-Link Archer T3U Nano"),
+    (0x2357, 0x0138, "TP-Link Archer T3U Plus"),
 ];
 
 /// 방해 금지(또는 집중 세션)가 켜져 있습니다: Windows는 알림을 배너 없이 알림 센터에 넣습니다.

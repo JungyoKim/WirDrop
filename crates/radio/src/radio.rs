@@ -290,6 +290,7 @@ impl Radio {
             tracing::info!("adapter there after {} ms", t.elapsed().as_millis());
         }
         let mut chip = Rtl8822b::new(usb)?;
+        chip.usb3_phy_cfg()?;
         chip.power_on()?;
         chip.read_efuse()?;
         tracing::info!(
@@ -299,7 +300,7 @@ impl Radio {
             chip.efuse.thermal_meter,
             mac_str(&chip.efuse.mac)
         );
-        if !matches!(chip.efuse.rfe_option, 2 | 3 | 5) {
+        if !chip.efuse.rfe_supported() {
             return Err(err(format!("RFE type {} is not supported", chip.efuse.rfe_option)));
         }
         chip.download_firmware(FIRMWARE)?;

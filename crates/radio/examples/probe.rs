@@ -1,20 +1,16 @@
 //! 어댑터를 올리고 잠시 듣는 것을 셉니다.
 //! cargo run -p wirdrop-radio --example probe -- [seconds] [mac] [channel] [bw]
-//! 꽂혀 있으면 RTL8912AU를, 아니면 T3U Nano를 씁니다.
+//! 꽂혀 있는 지원 어댑터를 씁니다 (UsbId::SUPPORTED 순서).
 use std::time::{Duration, Instant};
 
 use wirdrop_radio::radio::{AWDL_BSSID, mac_str};
-use wirdrop_radio::{Config, Radio, Usb, UsbId};
+use wirdrop_radio::{Config, Radio, UsbId};
 
 fn main() -> std::io::Result<()> {
     tracing_subscriber::fmt().with_writer(std::io::stderr).with_target(false).init();
     let args: Vec<String> = std::env::args().collect();
     let secs: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10);
-    let usb = if Usb::present(UsbId::RTL8912AU) {
-        UsbId::RTL8912AU
-    } else {
-        UsbId::T3U_NANO
-    };
+    let usb = UsbId::plugged().unwrap_or(UsbId::T3U_NANO);
     let mut cfg = Config {
         usb,
         tx_power: Some(52),

@@ -41,6 +41,23 @@ pub const QSEL_H2C: u8 = 19;
 const H2C_PKT_SIZE: usize = 32;
 const H2C_PKT_HDR_SIZE: u16 = 8;
 
+/// efuse의 송신 출력 표 (rtw_txpwr_idx): 0x10부터 경로마다 42바이트이고, 2.4 GHz 18바이트 뒤에 5 GHz
+/// bw40_base가 채널 묶음 순서로 있습니다 (149-155는 열한 번째, rtw_get_channel_group).
+const TXPWR_5G_A: usize = 0x10 + 18;
+const TXPWR_PATH: usize = 42;
+const TXPWR_GROUP_149: usize = 10;
+
+/// REG_RXDMA_MODE (rtw_usb_init_burst_pkt_len): RX DMA 버스트를 벌크 IN의 패킷 크기에 맞춥니다. USB 3은
+/// 1024, USB 2는 512바이트.
+fn rxdma_mode(max_packet: u16) -> u8 {
+    let burst = match max_packet {
+        1024.. => BIT_DMA_BURST_SIZE_1024,
+        512.. => BIT_DMA_BURST_SIZE_512,
+        _ => BIT_DMA_BURST_SIZE_64,
+    };
+    (BIT_DMA_BURST_CNT | BIT_DMA_MODE | (burst << 4)) as u8
+}
+
 /// 올리기에 필요한 efuse 내용 (논리 맵).
 #[derive(Debug, Clone, Default)]
 pub struct Efuse {
@@ -52,6 +69,9 @@ pub struct Efuse {
     pub rf_board_option: u8,
     pub tx_bb_swing_5g: u8,
     pub usb_mode_switch: bool,
+    /// 공장에서 보정한 5 GHz 채널 149-155의 40 MHz 송신 출력 지수 (경로 A, B). 안 적혔으면 0xff.
+    pub tx_base_149: [u8; 2],
+    pub channel_plan: u8,
     pub mac: [u8; 6],
     /// 그 밖의 것을 위한 날것의 논리 맵.
     pub map: Vec<u8>,
@@ -72,9 +92,16 @@ impl Efuse {
             rf_board_option: ff(b(0xc1), 0),
             tx_bb_swing_5g: ff(b(0xc7), 0),
             usb_mode_switch: b(0x06) & 0x80 != 0,
+            tx_base_149: [b(TXPWR_5G_A + TXPWR_GROUP_149), b(TXPWR_5G_A + TXPWR_PATH + TXPWR_GROUP_149)],
+            channel_plan: b(0xb8),
             mac,
             map,
         }
+    }
+
+    /// PHY 표가 있는 보드 (rtw8822b_rfe_defs).
+    pub fn rfe_supported(&self) -> bool {
+        matches!(self.rfe_option, 2 | 3 | 5)
     }
 }
 
@@ -164,6 +191,19 @@ impl Rtl8822b {
         };
         let outs = &self.regs.usb.bulk_out;
         outs[idx.min(outs.len() - 1)]
+    }
+
+    /// rtw_usb_phy_cfg의 usb3_param_8822b: D 컷의 USB 3 PHY 레지스터 1에 0xa841. USB 3으로 붙었을 때만
+    /// 써서 USB 2 어댑터(T3U Nano)의 올리기는 그대로 둡니다.
+    pub fn usb3_phy_cfg(&self) -> io::Result<()> {
+        const CUT_D: u8 = 3;
+        if self.cut != CUT_D || self.regs.usb.max_packet < 1024 {
+            return Ok(());
+        }
+        let r = &self.regs;
+        r.w8(REG_USB3_PHY_DAT_L, 0x41)?;
+        r.w8(REG_USB3_PHY_DAT_H, 0xa8)?;
+        r.w8(REG_USB3_PHY_ADR, 0x01 | BIT_USB3_PHY_ADR_WR as u8)
     }
 
     // ---- 전원 (mac.c)
@@ -574,9 +614,8 @@ impl Rtl8822b {
         r.w8(REG_TRXFF_BNDY + 1, v)?;
         r.set32(REG_RCR, BIT_APP_PHYSTS)?;
         r.clr32(REG_WMAC_OPTION_FUNCTION + 4, (1 << 8) | (1 << 9))?;
-        // rtw_usb_interface_cfg: 버스 속도에 맞춘 RX DMA 버스트
-        let burst = if self.regs.usb.high_speed { 1 } else { 2 }; // 512 또는 64바이트
-        r.w8(REG_RXDMA_MODE, (BIT_DMA_BURST_CNT | BIT_DMA_MODE | (burst << 4)) as u8)?;
+        // rtw_usb_interface_cfg
+        r.w8(REG_RXDMA_MODE, rxdma_mode(self.regs.usb.max_packet))?;
         r.set16(REG_TXDMA_OFFSET_CHK, BIT_DROP_DATA_EN)?;
         Ok(())
     }
@@ -671,4 +710,24 @@ pub fn checksum(d: &mut [u8]) {
         c ^= u16::from_le_bytes([d[2 * i], d[2 * i + 1]]);
     }
     d[28..30].copy_from_slice(&c.to_le_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rx_dma_bursts_follow_the_usb_speed() {
+        assert_eq!(rxdma_mode(1024), 0x0e);
+        assert_eq!(rxdma_mode(512), 0x1e);
+        assert_eq!(rxdma_mode(64), 0x2e);
+    }
+
+    #[test]
+    fn efuse_power_for_channel_149() {
+        let mut map = vec![0xffu8; 768];
+        (map[0x2c], map[0x56], map[0xb8], map[0xca]) = (0x2a, 0x2b, 0xa6, 3);
+        let e = Efuse::parse(map);
+        assert_eq!((e.tx_base_149, e.channel_plan, e.rfe_option), ([0x2a, 0x2b], 0xa6, 3));
+    }
 }
