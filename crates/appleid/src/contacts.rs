@@ -318,7 +318,11 @@ pub async fn sync(out: &Path) -> Result<String, String> {
     let (mut hashes, mut matched) = (BTreeSet::new(), BTreeSet::new());
     let regions = phone::regions();
     for (phone, value) in &ids {
-        let spellings = if *phone { phone::spellings(value, &regions) } else { email_spellings(value) };
+        let spellings = if *phone {
+            phone::spellings(value, &regions)
+        } else {
+            email_spellings(value)
+        };
         for (name, s) in spellings {
             let h = sha256_hex(&s);
             if own.contains(&h) {

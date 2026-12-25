@@ -124,6 +124,48 @@ pub fn country() -> Option<String> {
     (name.len() == 2 && name.bytes().all(|b| b.is_ascii_alphabetic())).then(|| name.to_ascii_uppercase())
 }
 
+/// Windows의 버전과 빌드: "25H2 (26200.7462)".
+pub fn version() -> String {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW};
+    const KEY: PCWSTR = w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let text = |name: PCWSTR| {
+        let mut buf = [0u16; 32];
+        let mut size = size_of_val(&buf) as u32;
+        // SAFETY: 크기를 준 지역 버퍼.
+        let got = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                KEY,
+                name,
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        };
+        let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+        if got.is_ok() {
+            String::from_utf16_lossy(&buf[..len])
+        } else {
+            "?".into()
+        }
+    };
+    let (mut patch, mut size) = (0u32, 4u32);
+    // SAFETY: DWORD 하나를 쓸 지역 변수.
+    let _ = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            KEY,
+            w!("UBR"),
+            RRF_RT_REG_DWORD,
+            None::<*mut REG_VALUE_TYPE>,
+            Some((&raw mut patch).cast()),
+            Some(&mut size),
+        )
+    };
+    format!("{} ({}.{patch})", text(w!("DisplayVersion")), text(w!("CurrentBuildNumber")))
+}
+
 /// 콘솔 창 없는 명령.
 pub fn hidden(program: &str) -> Command {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -277,6 +319,15 @@ unsafe fn dialog(owner: isize, title: &str, folder: bool, start: Option<&Path>) 
     }
 }
 
+/// 이 사용자가 dir의 드라이브에 더 쓸 수 있는 바이트. 네트워크 폴더도 됩니다. 알 수 없으면 None.
+pub fn free_space(dir: &Path) -> Option<u64> {
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let mut free = 0u64;
+    // SAFETY: 값 하나를 쓸 지역 변수.
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(dir), Some(&mut free), None, None) }.ok()?;
+    Some(free)
+}
+
 /// "12.3 MB"
 pub fn size(bytes: u64) -> String {
     let b = bytes as f64;
@@ -319,15 +370,6 @@ pub fn kill_running(exe: &Path) -> usize {
         while more {
             let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
             if String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase() == name
-/// 이 사용자가 dir의 드라이브에 더 쓸 수 있는 바이트. 네트워크 폴더도 됩니다. 알 수 없으면 None.
-pub fn free_space(dir: &Path) -> Option<u64> {
-    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-    let mut free = 0u64;
-    // SAFETY: 값 하나를 쓸 지역 변수.
-    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(dir), Some(&mut free), None, None) }.ok()?;
-    Some(free)
-}
-
                 && let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, false, entry.th32ProcessID)
             {
                 let mut buf = [0u16; 1024];

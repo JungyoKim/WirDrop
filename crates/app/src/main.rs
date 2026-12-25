@@ -22,6 +22,7 @@ mod engine;
 mod ipc;
 mod paths;
 mod record;
+mod report;
 mod service;
 mod settings;
 mod signin;

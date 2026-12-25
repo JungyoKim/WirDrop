@@ -51,6 +51,8 @@ pub enum HubEvent {
     UpdateChecked(io::Result<Option<crate::update::Manifest>>),
     /// 서비스의 업데이트 실행이 끝난 방식 (service::update).
     Updated(io::Result<u32>),
+    /// 모은 로그의 압축 파일, 또는 못 모은 까닭.
+    LogsGathered(Result<PathBuf, String>),
 }
 
 pub enum MenuCmd {
@@ -69,6 +71,8 @@ pub enum MenuCmd {
     Reconnect,
     /// 찾아 둔 새 릴리스를 지금 들입니다.
     UpdateNow,
+    /// 문제를 알릴 때 붙일 로그를 바탕 화면에 모읍니다 ([crate::report]).
+    GatherLogs,
     Exit,
     /// 카드 버튼의 인자를 메뉴에서 고름: 아일랜드가 없을 때 트레이 아이콘의 메뉴가 대신 묻고 알립니다.
     Press(String),
@@ -96,12 +100,12 @@ struct Ask {
     /// 전송을 수락한 때 (속도는 여기서부터 잽니다).
     card: Option<Instant>,
     rate: Rate,
+    /// 지금까지 받은 바이트.
+    done: u64,
     /// 카드를 마지막으로 움직인 때.
     drawn: Option<Instant>,
 }
 
-    /// 지금까지 받은 바이트.
-    done: u64,
 impl Ask {
     fn new(info: IncomingInfo, asked: Option<Instant>) -> Self {
         Ask {
@@ -109,11 +113,11 @@ impl Ask {
             asked,
             card: None,
             rate: Rate::default(),
+            done: 0,
             drawn: None,
         }
     }
 
-            done: 0,
     fn total(&self) -> u64 {
         self.info.files.iter().filter_map(|f| f.size).fold(0, u64::saturating_add)
     }
@@ -381,6 +385,7 @@ impl Hub {
                 }
             }
             HubEvent::Updated(result) => self.updated(result),
+            HubEvent::LogsGathered(done) => self.logs_gathered(done),
             HubEvent::DevicesChanged => {
                 // USB 변화는 몰려서 옵니다: 잠깐 멎은 뒤에 봅니다.
                 self.devices_dirty = Some(Instant::now());
@@ -721,7 +726,49 @@ impl Hub {
             MenuCmd::ToggleAutostart => self.change(Change::Autostart(!elevate::autostart())),
             MenuCmd::Reconnect => self.restart_engine(),
             MenuCmd::UpdateNow => self.begin_update(),
+            MenuCmd::GatherLogs => self.gather_logs(),
             MenuCmd::Exit => self.exit(),
+        }
+    }
+
+    /// 로그를 가려서 바탕 화면에 압축 파일로 모으고 (따로 스레드에서) 탐색기로 보여 줍니다.
+    fn gather_logs(&self) {
+        let about = format!(
+            "WirDrop {}\nWindows {}\nAdapter: {}\nState: {:?}\nRegion: {}\nApple IDs: {}\nReceiving: {}{}\n",
+            env!("CARGO_PKG_VERSION"),
+            crate::win::version(),
+            self.adapter.as_deref().unwrap_or("none"),
+            self.display_phase(),
+            crate::win::country().unwrap_or_else(|| "-".into()),
+            crate::paths::apple_id_roots().len(),
+            self.settings.receive,
+            if self.settings.contacts_only { ", contacts only" } else { "" },
+        );
+        let (settings, events) = (self.settings.clone(), self.events.clone());
+        std::thread::spawn(move || {
+            let done = crate::report::collect(&settings, &about).map_err(|e| e.to_string());
+            let _ = events.send(HubEvent::LogsGathered(done));
+        });
+    }
+
+    fn logs_gathered(&self, done: Result<PathBuf, String>) {
+        match done {
+            Ok(path) => {
+                self.notify(
+                    "logs",
+                    t!("로그를 바탕 화면에 모았습니다", "Logs are on your desktop"),
+                    t!(
+                        "이름과 주소, 파일 이름은 가렸습니다. 보내기 전에 열어 볼 수 있습니다.",
+                        "Names, addresses and file names are masked. Look inside before you send them."
+                    ),
+                    &[],
+                );
+                crate::win::reveal(&path);
+            }
+            Err(e) => {
+                tracing::warn!("gathering the logs: {e}");
+                self.notify("logs", t!("로그를 모으지 못했습니다", "Couldn't gather the logs"), &e, &[]);
+            }
         }
     }
 
@@ -741,6 +788,7 @@ impl Hub {
             ("always", Some(id)) => self.answer(id, true, true),
             ("decline", Some(id)) => self.answer(id, false, false),
             ("cancel", Some(job)) => self.cancel(job),
+            ("again", Some(job)) => self.send_again(job),
             ("stop", Some(id)) => self.cancel_receive(id),
             ("signin", _) => self.sign_in((!rest.is_empty() && rest != "new").then(|| PathBuf::from(rest))),
             ("signout", _) if !rest.is_empty() => {
@@ -788,7 +836,6 @@ impl Hub {
                 AppleAccount {
                     label: crate::paths::apple_id_label(&root, i),
                     root,
-            ("again", Some(job)) => self.send_again(job),
                 }
             })
             .collect();

@@ -262,12 +262,7 @@ pub fn spellings(raw: &str, regions: &[String]) -> Vec<(&'static str, String)> {
             full.push(raw.replacen("(0)", "", 1).chars().filter(char::is_ascii_digit).collect());
         }
         full.push(digits.clone());
-    } else if let Some(rest) = rules
-        .iter()
-        .flat_map(|d| d.abroad)
-        .chain(&["00"])
-        .find_map(|p| digits.strip_prefix(p))
-    {
+    } else if let Some(rest) = rules.iter().flat_map(|d| d.abroad).chain(&["00"]).find_map(|p| digits.strip_prefix(p)) {
         full.push(rest.to_string());
     } else {
         for d in &rules {

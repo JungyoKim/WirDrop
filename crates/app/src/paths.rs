@@ -159,11 +159,21 @@ pub fn appleid() -> Option<PathBuf> {
 
 /// 사용자의 다운로드 폴더.
 pub fn downloads() -> PathBuf {
+    known_folder(&windows::Win32::UI::Shell::FOLDERID_Downloads, "Downloads")
+}
+
+/// 사용자의 바탕 화면 (OneDrive로 옮겼으면 그곳).
+pub fn desktop() -> PathBuf {
+    known_folder(&windows::Win32::UI::Shell::FOLDERID_Desktop, "Desktop")
+}
+
+/// Windows가 아는 사용자의 폴더, 알 수 없으면 프로필의 usual.
+fn known_folder(id: &windows::core::GUID, usual: &str) -> PathBuf {
     use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    use windows::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
     // SAFETY: 돌려받은 문자열을 복사한 뒤 CoTaskMemFree로 해제합니다.
     unsafe {
-        if let Ok(p) = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None) {
+        if let Ok(p) = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) {
             let path = p.to_string().ok().map(PathBuf::from);
             CoTaskMemFree(Some(p.0 as _));
             if let Some(path) = path {
@@ -171,9 +181,7 @@ pub fn downloads() -> PathBuf {
             }
         }
     }
-    std::env::var_os("USERPROFILE")
-        .map(|p| PathBuf::from(p).join("Downloads"))
-        .unwrap_or_default()
+    std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(usual)).unwrap_or_default()
 }
 
 /// 로그를 %LOCALAPPDATA%\WirDrop\logs\<role>.log에 남깁니다 (WIRDROP_LOG로 필터, 기본 info). 엔진은

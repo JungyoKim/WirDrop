@@ -35,6 +35,7 @@ const CHECK: char = '\u{E73E}';
 const ALWAYS: char = '\u{E8FB}';
 const CANCEL: char = '\u{E711}';
 const UPDATE: char = '\u{E777}';
+const LOGS: char = '\u{F0E3}';
 
 /// 메뉴에 뜨는 허브 알림([notice_entries])의 앞 아이콘.
 pub const WARNING_GLYPH: char = WARNING;
@@ -75,6 +76,7 @@ pub fn entries(view: &TrayView) -> Vec<Entry> {
         Entry::toggle("autostart", t!("부팅 시 켜기", "Open at boot"), s.autostart),
         Entry::separator(),
         version_item(s),
+        Entry::item("logs", t!("로그 모으기", "Gather logs")).glyph(LOGS),
         Entry::item("exit", t!("종료", "Quit")).glyph(POWER),
     ]);
     items
@@ -385,6 +387,7 @@ pub fn pick(key: &str, view: &TrayView) -> Option<Picked> {
         "autostart" => MenuCmd::ToggleAutostart,
         "restart" => MenuCmd::Reconnect,
         "update" => MenuCmd::UpdateNow,
+        "logs" => MenuCmd::GatherLogs,
         "exit" => MenuCmd::Exit,
         "press" => MenuCmd::Press(rest.to_string()),
         _ => return None,
