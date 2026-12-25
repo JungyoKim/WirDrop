@@ -9,6 +9,7 @@ use base64::Engine;
 use sha2::{Digest, Sha256};
 
 use crate::anisette::Anisette;
+use crate::phone;
 
 const TOKEN_FILE: &str = "contacts.token";
 const HASHES_FILE: &str = "contact_hashes.txt";
@@ -294,29 +295,6 @@ fn card_identifiers(vcard: &str) -> Vec<(bool, String)> {
         .collect()
 }
 
-/// Apple이 전화번호를 해시할 법한 표기들: +82... (E.164), 82..., 국내 0..., 적힌 그대로의 숫자.
-/// 국가 코드 없는 번호는 한국 번호로 봅니다.
-fn phone_spellings(raw: &str) -> Vec<(&'static str, String)> {
-    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
-    if digits.len() < 5 {
-        return Vec::new();
-    }
-    let e164 = if raw.trim_start().starts_with('+') {
-        format!("+{digits}")
-    } else if let Some(rest) = digits.strip_prefix("00") {
-        format!("+{rest}")
-    } else if let Some(rest) = digits.strip_prefix('0') {
-        format!("+82{rest}")
-    } else {
-        format!("+{digits}")
-    };
-    let mut out = vec![("e164", e164.clone()), ("e164-no-plus", e164[1..].to_string()), ("as-written", digits)];
-    if let Some(rest) = e164.strip_prefix("+82") {
-        out.push(("national", format!("0{rest}")));
-    }
-    out
-}
-
 fn email_spellings(raw: &str) -> Vec<(&'static str, String)> {
     let t = raw.trim().trim_start_matches("mailto:").to_string();
     vec![("lowercase", t.to_lowercase()), ("as-written", t)]
@@ -338,8 +316,9 @@ pub async fn sync(out: &Path) -> Result<String, String> {
         .filter_map(|l| l.split_whitespace().nth(1).map(str::to_lowercase))
         .collect();
     let (mut hashes, mut matched) = (BTreeSet::new(), BTreeSet::new());
+    let regions = phone::regions();
     for (phone, value) in &ids {
-        let spellings = if *phone { phone_spellings(value) } else { email_spellings(value) };
+        let spellings = if *phone { phone::spellings(value, &regions) } else { email_spellings(value) };
         for (name, s) in spellings {
             let h = sha256_hex(&s);
             if own.contains(&h) {
@@ -354,7 +333,8 @@ pub async fn sync(out: &Path) -> Result<String, String> {
     std::fs::write(dir.join(HASHES_FILE), body.join("\n")).map_err(|e| e.to_string())?;
     let phones = ids.iter().filter(|(p, _)| *p).count();
     let summary = format!(
-        "contacts: {cards} cards, {phones} phone numbers, {} email addresses, {} hashes; own record matched by: {}",
+        "contacts: {cards} cards, {phones} phone numbers (read as {}), {} email addresses, {} hashes; own record matched by: {}",
+        if regions.is_empty() { "written".into() } else { regions.join(", ") },
         ids.len() - phones,
         hashes.len(),
         if matched.is_empty() {
@@ -390,11 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn spells_phone_numbers_every_way() {
-        let all: Vec<String> = phone_spellings("010-1234-5678").into_iter().map(|(_, s)| s).collect();
-        assert_eq!(all, ["+821012345678", "821012345678", "01012345678", "01012345678"]);
-        assert_eq!(phone_spellings("+82 10-1234-5678")[0].1, "+821012345678");
-        assert_eq!(phone_spellings("+1 (415) 555-0100")[0].1, "+14155550100");
+    fn spells_email_addresses_every_way() {
         assert_eq!(email_spellings(" Kim@Example.com ")[0].1, "kim@example.com");
     }
 }

@@ -26,6 +26,7 @@ mod contacts;
 mod gsa;
 mod http;
 mod name;
+mod phone;
 mod secret;
 mod srp;
 
