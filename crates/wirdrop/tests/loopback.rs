@@ -65,6 +65,8 @@ struct Run {
     outcome: Outcome,
     /// 받은 것들 (수락했을 때).
     received: Option<Vec<PathBuf>>,
+    /// 받은 링크 (수락했을 때).
+    links: Vec<String>,
     /// 보내기를 시작한 때부터 끝까지 걸린 시간: 수락을 기다리는 동안 압축이 함께 돌므로 수락부터가
     /// 아니라 처음부터 잽니다.
     secs: f64,
@@ -90,13 +92,14 @@ async fn transfer(scratch: &Scratch, payload: Payload, accept: bool) -> Run {
     let mut send = tokio::spawn(async move { sender.send(addr, &payload, RECEIVER_FLAGS, Some(tx)).await });
 
     let run = async {
-        let (mut outcome, mut received, mut progress_open) = (None, None, true);
+        let (mut outcome, mut received, mut links, mut progress_open) = (None, None, Vec::new(), true);
         loop {
             tokio::select! {
                 event = events.recv() => match event.expect("the receiver stopped") {
                     ReceiverEvent::Request(r) if accept => r.accept(),
                     ReceiverEvent::Request(r) => r.decline(),
                     ReceiverEvent::Received { paths, .. } => received = Some(paths),
+                    ReceiverEvent::Urls { urls, .. } => links = urls,
                     ReceiverEvent::Failed { reason, .. } => panic!("receiving failed: {reason}"),
                     _ => {}
                 },
@@ -107,11 +110,12 @@ async fn transfer(scratch: &Scratch, payload: Payload, accept: bool) -> Run {
                 done = &mut send, if outcome.is_none() => outcome = Some(done.unwrap().expect("sending failed")),
             }
             if let Some(outcome) = &outcome
-                && (received.is_some() || !accept)
+                && (received.is_some() || !links.is_empty() || !accept)
             {
                 return Run {
                     outcome: outcome.clone(),
                     received,
+                    links,
                     secs: started.elapsed().as_secs_f64(),
                 };
             }
@@ -146,6 +150,16 @@ async fn files_and_a_folder_arrive_whole_with_their_korean_names() {
     assert_eq!(std::fs::read(find(&got, "영상 1.mov")).unwrap(), video);
     assert_eq!(std::fs::read(find(&got, "메모.txt")).unwrap(), memo);
     assert_eq!(std::fs::read(find(&got, "앨범").join("사진 1.heic")).unwrap(), photo);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_arrives_as_a_link() {
+    let scratch = Scratch::new("link");
+    let url = "https://ko.wikipedia.org/wiki/%ED%95%9C%EA%B8%80?a=1&b=2#c".to_string();
+    let run = transfer(&scratch, Payload::Urls(vec![url.clone()]), true).await;
+    assert_eq!(run.outcome, Outcome::Delivered);
+    assert_eq!(run.links, [url]);
+    assert!(run.received.is_none(), "a link leaves no file");
 }
 
 #[tokio::test(flavor = "multi_thread")]
