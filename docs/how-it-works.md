@@ -112,6 +112,10 @@ takes 3 ms. With the network on 36, a 1.26 GB video reached the PC at 52 MB/s an
 67 MB/s, about as fast as with the network on 153. In a transfer that switched following on and
 off every two seconds, receiving ran at 50 MB/s with it and 38 MB/s without.
 
+WirDrop doesn't follow to 52-144, where a device has to watch for radar, and on 100, the one we
+tried, there was nothing to follow. The slots the iPhone gives its network on 36 or 153 were empty:
+it kept off AirDrop for that time. The same video still reached the PC at 37 MB/s.
+
 ## Known limits
 
 - Two adapter models (BE6500UA and T3U Nano), on 5 GHz channel 149, and on 153, 157 or 161 with
