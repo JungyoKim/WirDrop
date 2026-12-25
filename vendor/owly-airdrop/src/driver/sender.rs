@@ -82,6 +82,12 @@ impl Drop for Alive {
     }
 }
 
+/// Ends the packing of a send that is gone. Not `Interrupted`: `write_all` takes that one as "try
+/// again", and the packing thread would spin forever.
+fn cancelled() -> io::Error {
+    io::Error::new(io::ErrorKind::ConnectionAborted, "the send was cancelled")
+}
+
 /// An archive being packed for the upload.
 struct Body {
     blocks: mpsc::Receiver<io::Result<Vec<u8>>>,
@@ -99,9 +105,7 @@ struct BlockWriter {
 impl BlockWriter {
     fn send_block(&mut self) -> io::Result<()> {
         let block = std::mem::replace(&mut self.buf, Vec::with_capacity(BODY_BLOCK + (64 << 10)));
-        self.tx
-            .blocking_send(Ok(block))
-            .map_err(|_| io::Error::new(io::ErrorKind::Interrupted, "the send was cancelled"))
+        self.tx.blocking_send(Ok(block)).map_err(|_| cancelled())
     }
 }
 
@@ -219,10 +223,7 @@ impl Sender {
                         if flag.load(Ordering::Relaxed) {
                             Ok(())
                         } else {
-                            Err(io::Error::new(
-                                io::ErrorKind::Interrupted,
-                                "the send was cancelled",
-                            ))
+                            Err(cancelled())
                         }
                     };
                     let out = BlockWriter {
@@ -777,5 +778,20 @@ mod tests {
         let e = write(&mut ours, &[0; 4096]).await.unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::TimedOut);
         assert_eq!(started.elapsed(), WRITE_TIMEOUT);
+    }
+
+    #[test]
+    fn packing_ends_with_the_send() {
+        let (tx, blocks) = mpsc::channel(BODY_BLOCKS);
+        drop(blocks);
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut out = BlockWriter {
+                tx,
+                buf: Vec::new(),
+            };
+            let _ = done.send(out.write_all(&vec![0; BODY_BLOCK]).is_err());
+        });
+        assert_eq!(ended.recv_timeout(Duration::from_secs(10)), Ok(true));
     }
 }

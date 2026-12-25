@@ -100,6 +100,9 @@ pub fn main() -> io::Result<()> {
     if let Err(e) = &result {
         tracing::error!("engine stopped: {e}");
     }
+    // 끝나지 않는 파일 작업(불량 디스크 등)이 있어도 여기서 멈춰 있지 않습니다: 서비스가 끝나지 않으면
+    // 트레이가 새 엔진을 띄우지 못합니다.
+    rt.shutdown_timeout(Duration::from_secs(5));
     result
 }
 
