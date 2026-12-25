@@ -100,12 +100,75 @@ impl Hub {
             _ => now,
         };
         self.search = Some((since, now + SEARCH_FOR));
-        if !self.to_engine(Msg::Discover { secs: SEARCH_FOR.as_secs() }) {
+        self.check_bluetooth();
+        let look = Msg::Discover {
+            secs: SEARCH_FOR.as_secs(),
+            fresh: false,
+        };
+        if !self.to_engine(look) {
             self.ensure_engine();
         }
     }
 
+    /// 이 PC의 Bluetooth를 봅니다 (Windows가 늦게 답할 수 있어 따로 스레드에서).
+    pub(super) fn check_bluetooth(&mut self) {
+        if std::mem::replace(&mut self.checking_bluetooth, true) {
+            return;
+        }
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let state = bluetooth::state().inspect_err(|e| tracing::debug!("Bluetooth: {e}")).ok();
+            let _ = events.send(HubEvent::Bluetooth(state));
+        });
+    }
+
+    pub(super) fn bluetooth_is(&mut self, state: Option<Bluetooth>) {
+        self.checking_bluetooth = false;
+        let before = std::mem::replace(&mut self.bluetooth, state);
+        if before == state {
+            return;
+        }
+        tracing::info!("Bluetooth: {state:?}");
+        if state == Some(Bluetooth::On) && before.is_some() {
+            self.rewake = BLUETOOTH_RETRIES;
+        }
+        self.push();
+    }
+
+    /// 켜고 (사용자가 눌렀을 때만), 켜졌으면 보내려던 것으로 기기 메뉴를 다시 엽니다. Windows가 켜게
+    /// 두지 않으면 켤 수 있는 설정 화면을 엽니다.
+    pub(super) fn turn_on_bluetooth(&mut self, goods: Goods) {
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let on = bluetooth::turn_on();
+            tracing::info!("turning on Bluetooth: {on:?}");
+            let _ = events.send(HubEvent::Bluetooth(bluetooth::state().ok()));
+            if matches!(on, Ok(true)) {
+                let _ = events.send(HubEvent::Menu(MenuCmd::SendHere(goods)));
+            } else {
+                crate::clipboard::forget(&goods);
+                crate::win::open("ms-settings:bluetooth");
+            }
+        });
+    }
+
+    /// 찾는 동안 Bluetooth가 켜지기를 기다리고, 켜지면 바로 깨웁니다.
+    fn bluetooth_tick(&mut self) {
+        let searching = self.search.is_some_and(|(_, until)| until > Instant::now()) || self.jobs.values().any(|j| j.state == SendState::Waiting);
+        if searching && matches!(self.bluetooth, Some(Bluetooth::Off | Bluetooth::Missing)) {
+            self.check_bluetooth();
+        }
+        if self.rewake > 0 && searching {
+            self.to_engine(Msg::Discover {
+                secs: SEARCH_FOR.as_secs(),
+                fresh: self.rewake == BLUETOOTH_RETRIES,
+            });
+        }
+        self.rewake = self.rewake.saturating_sub(1);
+    }
+
     pub(super) fn on_tick(&mut self) {
+        self.bluetooth_tick();
         self.update_tick();
         self.sync_contacts();
         self.renew_sign_in();

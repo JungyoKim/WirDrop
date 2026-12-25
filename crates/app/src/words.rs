@@ -905,6 +905,30 @@ plain! {
         fr: "Toujours accepter",
         es: "Aceptar siempre",
     }
+    "This PC's Bluetooth is off" => {
+        ja: "PCのBluetoothがオフです",
+        zh_cn: "电脑的蓝牙已关闭",
+        zh_tw: "電腦的藍牙已關閉",
+        de: "Bluetooth ist an diesem PC aus",
+        fr: "Le Bluetooth de ce PC est désactivé",
+        es: "El Bluetooth de este PC está desactivado",
+    }
+    "This PC has no Bluetooth" => {
+        ja: "このPCにはBluetoothがありません",
+        zh_cn: "这台电脑没有蓝牙",
+        zh_tw: "這部電腦沒有藍牙",
+        de: "Dieser PC hat kein Bluetooth",
+        fr: "Ce PC n’a pas de Bluetooth",
+        es: "Este PC no tiene Bluetooth",
+    }
+    "Turn on Bluetooth" => {
+        ja: "Bluetoothをオンにする",
+        zh_cn: "打开蓝牙",
+        zh_tw: "開啟藍牙",
+        de: "Bluetooth einschalten",
+        fr: "Activer le Bluetooth",
+        es: "Activar el Bluetooth",
+    }
     "Looking for nearby devices…" => {
         ja: "近くのデバイスを探しています…",
         zh_cn: "正在查找附近的设备…",
@@ -1122,6 +1146,14 @@ plain! {
         de: "Die Gerätesuche wurde beendet.",
         fr: "La recherche d’appareils s’est arrêtée.",
         es: "La búsqueda de dispositivos se ha detenido.",
+    }
+    "This PC's Bluetooth is off. Turn it on first." => {
+        ja: "PCのBluetoothがオフです。先にオンにしてください。",
+        zh_cn: "电脑的蓝牙已关闭，请先打开。",
+        zh_tw: "電腦的藍牙已關閉，請先開啟。",
+        de: "Bluetooth ist an diesem PC aus. Bitte zuerst einschalten.",
+        fr: "Le Bluetooth de ce PC est désactivé. Activez-le d’abord.",
+        es: "El Bluetooth de este PC está desactivado. Actívalo antes.",
     }
     "Not found. Check that its screen and AirDrop are on." => {
         ja: "見つかりません。画面とAirDropはオンですか？",

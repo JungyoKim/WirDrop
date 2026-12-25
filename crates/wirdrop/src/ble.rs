@@ -53,6 +53,17 @@ impl BleWake {
         }
         Ok(BleWake { publishers })
     }
+
+    /// 광고가 아직 나가고 있습니다. Bluetooth가 꺼지면 끊기고, 다시 켜져도 저절로 이어지지 않습니다.
+    pub fn on_air(&self) -> bool {
+        use BluetoothLEAdvertisementPublisherStatus as Status;
+        rights::elevated(|| {
+            self.publishers.iter().all(|p| {
+                p.Status()
+                    .is_ok_and(|s| !matches!(s, Status::Aborted | Status::Stopping | Status::Stopped))
+            })
+        })
+    }
 }
 
 fn publish(payload: &[u8]) -> io::Result<BluetoothLEAdvertisementPublisher> {
@@ -115,6 +126,14 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_secs(1));
         let status = wake.publishers[0].Status().unwrap();
         assert_eq!(status, super::BluetoothLEAdvertisementPublisherStatus::Started);
+        assert!(wake.on_air());
+        // 멈춤은 조금 뒤에 보입니다.
+        wake.publishers[0].Stop().unwrap();
+        let stopped = (0..20).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            !wake.on_air()
+        });
+        assert!(stopped, "a stopped advert counts as sent");
     }
 
     /// Apple ID가 없는 PC도 해시 0으로 광고합니다 (Bluetooth 어댑터 필요).

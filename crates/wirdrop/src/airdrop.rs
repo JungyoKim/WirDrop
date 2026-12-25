@@ -428,8 +428,12 @@ impl Discovery {
             self.waking.send_replace(false);
             return;
         }
-        if self.wake.is_some() {
-            return;
+        if let Some(wake) = &self.wake {
+            if wake.on_air() {
+                return;
+            }
+            tracing::info!("the BLE advert had stopped: starting it again");
+            self.wake = None;
         }
         let signed_in = self.signed_in.clone();
         self.wake = match tokio::task::spawn_blocking(move || BleWake::start_for(&signed_in)).await {

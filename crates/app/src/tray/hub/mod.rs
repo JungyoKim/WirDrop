@@ -18,6 +18,7 @@ use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use super::UiHandle;
+use super::bluetooth::{self, Bluetooth};
 use super::cards::Cards;
 use super::menu;
 use super::rate::{self, Rate};
@@ -55,6 +56,8 @@ pub enum HubEvent {
     Clipboard(io::Result<Option<Goods>>),
     /// 모은 로그의 압축 파일, 또는 못 모은 까닭.
     LogsGathered(Result<PathBuf, String>),
+    /// 이 PC의 Bluetooth. 알 수 없으면 None.
+    Bluetooth(Option<Bluetooth>),
 }
 
 pub enum MenuCmd {
@@ -64,6 +67,8 @@ pub enum MenuCmd {
     SendTo(TargetRef, Goods),
     /// 클립보드에 있는 것을 보냅니다. 기기는 위처럼 고릅니다.
     SendClipboard,
+    /// 기기 메뉴에서 Bluetooth를 켜고, 보내려던 것으로 그 메뉴를 다시 엽니다.
+    TurnOnBluetooth(Goods),
     Change(Change),
     /// 이 폴더의 Apple ID에 다시, 또는 None이면 하나 더 로그인합니다.
     SignIn(Option<PathBuf>),
@@ -154,6 +159,9 @@ const PENDING_TRIES: u32 = 10;
 const NOTICE_FOR: Duration = Duration::from_secs(15);
 /// 찾기(엔진의 BLE 깨우기)가 마지막 요청 뒤 이어지는 시간.
 const SEARCH_FOR: Duration = Duration::from_secs(90);
+/// Bluetooth를 켠 직후에는 광고가 아직 안 나갈 수 있어, 1초마다 이 횟수만큼 다시 시킵니다. 이미
+/// 나가고 있으면 엔진은 아무것도 하지 않습니다.
+const BLUETOOTH_RETRIES: u32 = 5;
 /// 업데이트: 켜고 바로 한 번 보고 (다시 켜면 기다리지 않고 올라가도록), 그다음 몇 시간마다. 켠 뒤로
 /// 주고받은 것이 없으면 바로, 있었으면 끝나고 1분 뒤에 들입니다.
 const UPDATE_FIRST: Duration = Duration::from_secs(5);
@@ -204,6 +212,11 @@ pub struct Hub {
     signing_in: bool,
     /// 진행 중인 찾기: 언제부터 언제까지.
     search: Option<(Instant, Instant)>,
+    /// 이 PC의 Bluetooth와, 지금 그것을 보고 있는지.
+    bluetooth: Option<Bluetooth>,
+    checking_bluetooth: bool,
+    /// Bluetooth가 막 켜졌습니다: 이만큼 더 엔진에 깨우라고 합니다 ([BLUETOOTH_RETRIES]).
+    rewake: u32,
     started: Instant,
     /// update.rs가 새 릴리스를 마지막으로 본 때, 보고 있는지, 찾은 것.
     update_checked: Option<Instant>,
@@ -255,6 +268,9 @@ pub async fn run(events: UnboundedSender<HubEvent>, mut rx: UnboundedReceiver<Hu
         pending_signins: HashMap::new(),
         signing_in: false,
         search: None,
+        bluetooth: None,
+        checking_bluetooth: false,
+        rewake: 0,
         started: Instant::now(),
         update_checked: None,
         checking_update: false,
@@ -392,6 +408,7 @@ impl Hub {
             HubEvent::Updated(result) => self.updated(result),
             HubEvent::Clipboard(read) => self.send_clipboard(read),
             HubEvent::LogsGathered(done) => self.logs_gathered(done),
+            HubEvent::Bluetooth(state) => self.bluetooth_is(state),
             HubEvent::DevicesChanged => {
                 // USB 변화는 몰려서 옵니다: 잠깐 멎은 뒤에 봅니다.
                 self.devices_dirty = Some(Instant::now());
@@ -713,6 +730,7 @@ impl Hub {
             MenuCmd::SendHere(goods) => self.share(goods),
             MenuCmd::SendTo(target, goods) => self.new_job(target, goods),
             MenuCmd::SendClipboard => self.read_clipboard(),
+            MenuCmd::TurnOnBluetooth(goods) => self.turn_on_bluetooth(goods),
             MenuCmd::Change(change) => self.change(change),
             MenuCmd::SignIn(root) => self.sign_in(root),
             MenuCmd::AskSignOut(root, label) => {
@@ -909,6 +927,7 @@ impl Hub {
             receive: self.settings.receive,
             autostart: elevate::autostart(),
             startable: phase == Phase::NeedsSetup,
+            bluetooth: self.bluetooth,
             snapshot: Some(Box::new(self.snapshot())),
         });
     }

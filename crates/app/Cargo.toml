@@ -30,6 +30,7 @@ tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 windows-registry = "0.6"
 windows-service = "0.8"
 windows = { version = "0.62", features = [
+    "Devices_Radios",
     "Foundation",
     "Foundation_Collections",
     "Win32_Devices_DeviceAndDriverInstallation",

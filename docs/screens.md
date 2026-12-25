@@ -62,7 +62,8 @@ Clicking the name opens a small box to rename the PC:
 ### Sending from File Explorer
 
 **AirDrop** is in File Explorer's right-click menu for files, folders and a folder's background.
-Choosing it opens the device list at the pointer, which fills in as devices are found.
+Choosing it opens the device list at the pointer, which fills in as devices are found. An iPhone is
+found only with this PC's Bluetooth on, so when it's off the list says so and can turn it on.
 
 <img src="../assets/screenshots/en/send.png" alt="AirDrop in File Explorer's menu" width="480">
 <img src="../assets/screenshots/en/all-share.png" alt="The device list while looking and after" width="440">

@@ -1,6 +1,7 @@
 //! 알림 영역 앱: 주 스레드에서 트레이 아이콘을 가진 숨은 창, WinUI 스레드의 메뉴, 그 옆 tokio
 //! 런타임의 허브. WirDrop에는 자체 창이 없습니다. 메뉴, 탐색기 메뉴, 아일랜드가 전부이고, 필요한
 //! 곳에서만 Windows 기본 대화상자(파일, 폴더)를 씁니다.
+mod bluetooth;
 mod cards;
 pub mod hub;
 mod menu;
@@ -45,6 +46,8 @@ pub struct TrayView {
     pub autostart: bool,
     /// 시작에 사용자가 필요합니다: 상태 줄을 고르면 엔진을 시작합니다.
     pub startable: bool,
+    /// 이 PC의 Bluetooth. 아직 보지 않았으면 None.
+    pub bluetooth: Option<bluetooth::Bluetooth>,
     /// 메뉴가 내보이는 모든 것.
     pub snapshot: Option<Box<Snapshot>>,
 }
@@ -437,6 +440,13 @@ fn on_pick() {
             });
             if let Some(cmd) = chosen {
                 send(HubEvent::Menu(cmd));
+            }
+            continue;
+        }
+        if key == "bluetooth-on" {
+            // 고르던 메뉴는 닫혔습니다: 보낼 것을 허브에 맡기면 켠 뒤 다시 엽니다.
+            if let Some(share) = CTX.with_borrow_mut(|c| c.as_mut()?.share.take()) {
+                send(HubEvent::Menu(MenuCmd::TurnOnBluetooth(share.goods)));
             }
             continue;
         }

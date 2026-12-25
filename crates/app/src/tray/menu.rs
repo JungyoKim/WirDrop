@@ -4,6 +4,7 @@
 use wirdrop_menu::Entry;
 
 use super::TrayView;
+use super::bluetooth::Bluetooth;
 use super::hub::MenuCmd;
 use super::view::{Change, Device, Snapshot};
 use crate::ipc::Goods;
@@ -37,6 +38,7 @@ const CANCEL: char = '\u{E711}';
 const UPDATE: char = '\u{E777}';
 const CLIPBOARD: char = '\u{E77F}';
 const LOGS: char = '\u{F0E3}';
+const BLUETOOTH: char = '\u{E702}';
 
 /// 메뉴에 뜨는 허브 알림([notice_entries])의 앞 아이콘.
 pub const WARNING_GLYPH: char = WARNING;
@@ -189,12 +191,13 @@ pub fn share_entries(view: &TrayView, goods: &Goods) -> (Vec<Entry>, Vec<Device>
         .as_ref()
         .map(|s| s.devices.iter().filter(|d| d.visible).cloned().collect())
         .unwrap_or_default();
-    let note = if !view.ready {
-        view.status.clone()
-    } else if devices.is_empty() {
-        t!("주변 기기를 찾는 중…", "Looking for nearby devices…").to_string()
-    } else {
-        String::new()
+    // Bluetooth가 꺼져 있으면 있는 기기도 안 나올 수 있으므로 몇 대가 보여도 알립니다.
+    let (note, glyph) = match view.bluetooth {
+        _ if !view.ready => (view.status.as_str(), WARNING),
+        Some(Bluetooth::Off) => (t!("PC의 블루투스가 꺼져 있습니다", "This PC's Bluetooth is off"), WARNING),
+        Some(Bluetooth::Missing) => (t!("이 PC에 블루투스가 없습니다", "This PC has no Bluetooth"), WARNING),
+        _ if devices.is_empty() => (t!("주변 기기를 찾는 중…", "Looking for nearby devices…"), SEARCH),
+        _ => ("", SEARCH),
     };
     let mut items = vec![Entry::label(what).glyph(SEND).handle(), Entry::separator()];
     items.extend(
@@ -203,9 +206,12 @@ pub fn share_entries(view: &TrayView, goods: &Goods) -> (Vec<Entry>, Vec<Device>
             .map(|d| Entry::item(format!("share:{}", d.name), d.name.clone()).glyph(device_glyph(d.model.as_deref()))),
     );
     if !note.is_empty() {
-        items.push(Entry::label(note.clone()).glyph(if view.ready { SEARCH } else { WARNING }));
+        items.push(Entry::label(note).glyph(glyph));
     }
-    (items, devices, note)
+    if view.ready && view.bluetooth == Some(Bluetooth::Off) {
+        items.push(Entry::item("bluetooth-on", t!("블루투스 켜기", "Turn on Bluetooth")).glyph(BLUETOOTH));
+    }
+    (items, devices, note.to_string())
 }
 
 fn people_items(s: &Snapshot) -> Vec<Entry> {
@@ -402,4 +408,64 @@ pub fn pick(key: &str, view: &TrayView) -> Option<Picked> {
         _ => return None,
     };
     Some(Picked::Now(cmd))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::either;
+    use crate::settings::Settings;
+    use crate::tray::view::AppleId;
+
+    fn share(ready: bool, bluetooth: Option<Bluetooth>, devices: &[&str]) -> (String, String) {
+        let snapshot = Snapshot {
+            devices: devices
+                .iter()
+                .map(|name| Device {
+                    id: None,
+                    name: name.to_string(),
+                    model: None,
+                    visible: true,
+                })
+                .collect(),
+            jobs: Vec::new(),
+            settings: Settings::default(),
+            apple_id: AppleId::default(),
+            autostart: false,
+            asks: Vec::new(),
+            receiving: Vec::new(),
+            version: "",
+            update: None,
+            updating: false,
+        };
+        let view = TrayView {
+            ready,
+            status: "status".into(),
+            bluetooth,
+            snapshot: Some(Box::new(snapshot)),
+            ..TrayView::default()
+        };
+        let (entries, _, note) = share_entries(&view, &Goods::Files(vec!["C:\\a.txt".into()]));
+        (note, format!("{entries:?}"))
+    }
+
+    #[test]
+    fn the_device_menu_says_when_bluetooth_is_off() {
+        let off = either("PC의 블루투스가 꺼져 있습니다", "This PC's Bluetooth is off");
+        for devices in [&[][..], &["Mac"][..]] {
+            let (note, menu) = share(true, Some(Bluetooth::Off), devices);
+            assert_eq!(note, off);
+            assert!(menu.contains("bluetooth-on"), "{menu}");
+        }
+        let looking = either("주변 기기를 찾는 중…", "Looking for nearby devices…");
+        for on in [None, Some(Bluetooth::On)] {
+            let (note, menu) = share(true, on, &[]);
+            assert_eq!(note, looking);
+            assert!(!menu.contains("bluetooth-on"), "{menu}");
+        }
+        assert_eq!(share(true, Some(Bluetooth::On), &["Mac"]).0, "");
+        // 없는 Bluetooth는 켤 수 없고, 어댑터가 아직이면 그쪽이 먼저입니다.
+        assert!(!share(true, Some(Bluetooth::Missing), &[]).1.contains("bluetooth-on"));
+        assert_eq!(share(false, Some(Bluetooth::Off), &[]).0, "status");
+    }
 }

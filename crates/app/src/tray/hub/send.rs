@@ -30,6 +30,7 @@ impl Hub {
             accepted: None,
             bytes: 0,
         };
+        self.check_bluetooth();
         if self.phase == Phase::Ready && self.engine.is_some() {
             self.to_engine(Msg::Send {
                 job,
@@ -69,6 +70,13 @@ impl Hub {
     }
 
     pub(super) fn job_update(&mut self, job: u64, state: SendState) {
+        // 못 찾은 까닭이 꺼진 Bluetooth면 그렇게 말합니다: 폰을 살펴봐야 소용없습니다.
+        let state = match state {
+            SendState::Failed { reason } if reason == ipc::NOT_FOUND && self.bluetooth == Some(Bluetooth::Off) => SendState::Failed {
+                reason: ipc::BLUETOOTH_OFF.into(),
+            },
+            state => state,
+        };
         let Some(j) = self.jobs.get_mut(&job) else { return };
         if j.state.is_final() {
             return;

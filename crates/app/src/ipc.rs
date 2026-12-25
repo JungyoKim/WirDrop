@@ -144,6 +144,8 @@ pub struct IncomingInfo {
 /// 받을 기기가 나타나지 않아 보내기가 멈춘 까닭 ([SendState::Failed]). 트레이가 지금 언어로
 /// 바꿔 보여 줍니다.
 pub const NOT_FOUND: &str = "device not found";
+/// 못 찾은 까닭이 이 PC의 꺼진 Bluetooth였습니다: 트레이가 [NOT_FOUND]를 이것으로 바꿉니다.
+pub const BLUETOOTH_OFF: &str = "this PC's Bluetooth is off";
 
 /// 보내기 한 건의 상태.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -279,9 +281,11 @@ pub enum Msg {
         id: u64,
         accept: bool,
     },
-    /// 적어도 secs초 더, BLE로 깨우며 찾습니다.
+    /// 적어도 secs초 더, BLE로 깨우며 찾습니다. fresh: Bluetooth가 막 켜졌으니 광고를 새로 합니다.
     Discover {
         secs: u64,
+        #[serde(default)]
+        fresh: bool,
     },
     Send {
         job: u64,

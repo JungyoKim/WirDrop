@@ -132,6 +132,11 @@ pub fn reason_text(reason: &str) -> String {
         t!("보내는 쪽이 멈췄습니다.", "The sender stopped.")
     } else if r.contains("browsing stopped") {
         t!("기기 찾기가 멈췄습니다.", "Device search stopped.")
+    } else if reason == crate::ipc::BLUETOOTH_OFF {
+        t!(
+            "PC의 블루투스가 꺼져 있습니다. 먼저 켜 주세요.",
+            "This PC's Bluetooth is off. Turn it on first."
+        )
     } else if r.contains(crate::ipc::NOT_FOUND) {
         t!(
             "기기를 찾지 못했습니다. 화면과 AirDrop이 켜져 있나요?",
@@ -181,6 +186,7 @@ mod tests {
     fn a_file_that_cant_go_isnt_sent_again() {
         assert!(worth_retrying("connection closed before a response"));
         assert!(worth_retrying(crate::ipc::NOT_FOUND));
+        assert!(worth_retrying(crate::ipc::BLUETOOTH_OFF));
         assert!(!worth_retrying("D:\\a\\b.txt has a name too long for the receiver"));
         assert!(!worth_retrying("D:\\a.zip is too large for an archive"));
     }

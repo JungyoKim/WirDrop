@@ -328,7 +328,7 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
             m = pipe.recv() => match m? {
                 None | Some(Msg::Shutdown) => return Ok(End::Shutdown),
                 Some(Msg::Config { cfg: c }) => *cfg = c,
-                Some(Msg::Discover { secs }) => search.until = search.until.max(Some(Instant::now() + Duration::from_secs(secs))),
+                Some(Msg::Discover { secs, .. }) => search.until = search.until.max(Some(Instant::now() + Duration::from_secs(secs))),
                 Some(_) => {}
             },
         }
@@ -419,12 +419,15 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
                         Some(r) => r.decline(),
                         None => tracing::info!("answer for {id}, which is gone"),
                     },
-                    Msg::Discover { secs } => {
+                    Msg::Discover { secs, fresh } => {
                         let now = Instant::now();
                         if browse_until <= now {
                             quiet_since = now;
                         }
                         browse_until = browse_until.max(now + Duration::from_secs(secs));
+                        if fresh && let Some(d) = &mut discovery {
+                            d.set_wake(false).await;
+                        }
                         wake(&mut discovery, &link, &members).await?;
                     }
                     Msg::Send { job, target, goods } => {
