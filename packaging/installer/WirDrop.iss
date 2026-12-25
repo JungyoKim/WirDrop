@@ -54,8 +54,9 @@ CloseApplications=force
 RestartApplications=no
 
 [Languages]
-Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
+; Setup speaks the Windows display language, and the first of these for any other one: English.
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 
 [CustomMessages]
 korean.Autostart=Windows를 켤 때 WirDrop 실행
