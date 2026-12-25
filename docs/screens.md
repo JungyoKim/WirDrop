@@ -52,7 +52,7 @@ as on an iPhone, your Apple IDs, and where the island appears. **Gather logs** p
 desktop to attach to a bug report, with names, addresses and file names masked.
 
 <img src="../assets/screenshots/en/menu.png" alt="The tray menu with Receive open" width="420">
-<img src="../assets/screenshots/en/menu-apple-id.png" alt="The Apple ID submenu" width="420">
+<img src="../assets/screenshots/en/menu-apple-id.png" alt="The Apple ID submenu" width="460">
 <img src="../assets/screenshots/en/menu-position.png" alt="The notification position submenu" width="380">
 
 Clicking the name opens a small box to rename the PC:
@@ -62,8 +62,8 @@ Clicking the name opens a small box to rename the PC:
 ### Sending from File Explorer
 
 **AirDrop** is in File Explorer's right-click menu for files, folders and a folder's background.
-Choosing it opens the device list at the pointer, which fills in as devices are found. An iPhone is
-found only with this PC's Bluetooth on, so when it's off the list says so and can turn it on.
+Choosing it opens the device list at the pointer, which fills in as devices are found. Bluetooth is
+what wakes AirDrop on an iPhone, so when this PC's is off the list says so and can turn it on.
 
 <img src="../assets/screenshots/en/send.png" alt="AirDrop in File Explorer's menu" width="480">
-<img src="../assets/screenshots/en/all-share.png" alt="The device list while looking and after" width="440">
+<img src="../assets/screenshots/en/all-share.png" alt="The device list while looking, with devices found, and with Bluetooth off" width="660">

@@ -2596,7 +2596,7 @@ dependencies = [
 
 [[package]]
 name = "wirdrop-app"
-version = "0.2.18"
+version = "0.3.0"
 dependencies = [
  "embed-resource",
  "regex",

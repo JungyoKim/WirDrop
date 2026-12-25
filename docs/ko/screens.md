@@ -51,7 +51,7 @@ Apple ID를 증명한 사람에게만 나옵니다. 기기 이름은 누구나 �
 파일 이름은 가립니다.
 
 <img src="../../assets/screenshots/ko/menu.png" alt="받기를 연 트레이 메뉴" width="420">
-<img src="../../assets/screenshots/ko/menu-apple-id.png" alt="Apple ID 하위 메뉴" width="420">
+<img src="../../assets/screenshots/ko/menu-apple-id.png" alt="Apple ID 하위 메뉴" width="460">
 <img src="../../assets/screenshots/ko/menu-position.png" alt="알림 위치 하위 메뉴" width="380">
 
 이름을 누르면 PC 이름을 바꾸는 작은 입력칸이 열립니다.
@@ -61,8 +61,8 @@ Apple ID를 증명한 사람에게만 나옵니다. 기기 이름은 누구나 �
 ### 파일 탐색기에서 보내기
 
 **AirDrop**은 파일, 폴더, 폴더 빈 곳의 오른쪽 클릭 메뉴에 있습니다. 고르면 마우스 자리에 기기
-목록이 열리고, 기기를 찾는 대로 채워집니다. iPhone을 찾으려면 이 PC의 블루투스가 켜져 있어야
-하므로, 꺼져 있으면 목록에 그렇게 나오고 거기서 켤 수 있습니다.
+목록이 열리고, 기기를 찾는 대로 채워집니다. iPhone의 AirDrop을 깨우는 것이 블루투스라서, 이 PC의
+블루투스가 꺼져 있으면 목록에 그렇게 나오고 거기서 켤 수 있습니다.
 
 <img src="../../assets/screenshots/ko/send.png" alt="탐색기 메뉴의 AirDrop" width="480">
-<img src="../../assets/screenshots/ko/all-share.png" alt="찾는 중과 찾은 뒤의 기기 목록" width="440">
+<img src="../../assets/screenshots/ko/all-share.png" alt="찾는 중, 찾은 뒤, 블루투스가 꺼져 있을 때의 기기 목록" width="660">

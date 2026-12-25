@@ -26,6 +26,8 @@ const BELL: char = '\u{EA8F}';
 const POWER: char = '\u{E7E8}';
 const RECEIVE: char = '\u{E896}';
 const SAVE: char = '\u{E74E}';
+const WARNING: char = '\u{E7BA}';
+const BLUETOOTH: char = '\u{E702}';
 
 /// 지금 언어의 문구 (한국어, 영어 순).
 fn t(ko: &'static str, en: &'static str) -> &'static str {
@@ -111,20 +113,35 @@ fn tray() -> Vec<Entry> {
         Entry::sub(t("알림 위치", "Notification position"), island).glyph(BELL),
         Entry::toggle("autostart", t("부팅 시 켜기", "Open at boot"), true),
         Entry::separator(),
-        Entry::label("WirDrop 0.2.18"),
+        Entry::label("WirDrop 0.3.0"),
         Entry::item("logs", t("로그 모으기", "Gather logs")).glyph('\u{F0E3}'),
         Entry::item("exit", t("종료", "Quit")).glyph(POWER),
     ]
 }
 
-/// 탐색기에서 보낼 때의 기기 메뉴: 찾는 중, 그리고 찾은 기기들.
-fn share(found: bool) -> Vec<Entry> {
+/// 기기 메뉴가 보여 주는 때.
+#[derive(Clone, Copy)]
+enum Share {
+    Looking,
+    Found,
+    BluetoothOff,
+}
+
+/// 탐색기에서 보낼 때의 기기 메뉴: 찾는 중, 찾은 기기들, 그리고 Bluetooth가 꺼져 있을 때.
+fn share(state: Share) -> Vec<Entry> {
     let mut items = vec![Entry::label("IMG_4021.HEIC").glyph(SEND).handle(), Entry::separator()];
-    if found {
-        items.push(Entry::item("share:0", t("홍길동의 iPhone", "John's iPhone")).glyph(PHONE));
-        items.push(Entry::item("share:1", t("홍길동의 iPad", "John's iPad")).glyph(TABLET));
-    } else {
-        items.push(Entry::label(t("주변 기기를 찾는 중…", "Looking for nearby devices…")).glyph(SEARCH));
+    match state {
+        Share::Looking => {
+            items.push(Entry::label(t("주변 기기를 찾는 중…", "Looking for nearby devices…")).glyph(SEARCH));
+        }
+        Share::Found => {
+            items.push(Entry::item("share:0", t("홍길동의 iPhone", "John's iPhone")).glyph(PHONE));
+            items.push(Entry::item("share:1", t("홍길동의 iPad", "John's iPad")).glyph(TABLET));
+        }
+        Share::BluetoothOff => {
+            items.push(Entry::label(t("PC의 블루투스가 꺼져 있습니다", "This PC's Bluetooth is off")).glyph(WARNING));
+            items.push(Entry::item("bluetooth-on", t("블루투스 켜기", "Turn on Bluetooth")).glyph(BLUETOOTH));
+        }
     }
     items
 }
@@ -162,10 +179,10 @@ fn main() {
     std::thread::sleep(Duration::from_millis(1500));
     if std::env::var("MENU_SHARE").is_ok() {
         // 점을 가운데로 열고, 기기가 오가는 대로 바뀝니다.
-        menu.show_centred(x, y, share(false), 7);
-        for found in [true, false] {
+        menu.show_centred(x, y, share(Share::Looking), 7);
+        for state in [Share::Found, Share::BluetoothOff] {
             std::thread::sleep(Duration::from_millis(2500));
-            menu.update(7, share(found));
+            menu.update(7, share(state));
         }
         std::thread::sleep(Duration::from_millis(3000));
         return;

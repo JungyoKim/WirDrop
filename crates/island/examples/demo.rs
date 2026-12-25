@@ -1,6 +1,8 @@
 //! WirDrop 없이 섬의 카드를 보여 줍니다: cargo run -p wirdrop-island --example demo
 //! [story|ask|open|small|done|failed|info|spin|login|gallery|chain] [picture]
 //!
+//! gallery는 CARDS=이름,이름으로 그 카드만 보여 줍니다.
+//!
 //! ISLAND_AT=top-left|top|top-right|left|center|right|bottom-left|bottom|bottom-right로 다른 자리에
 //! 띄우고, WIRDROP_LANG=ko|en으로 문구의 언어를 정합니다. 문구는 WirDrop의 것과 같고, 사람과
 //! 파일은 모두 견본입니다.
@@ -660,7 +662,9 @@ fn gallery(island: &Island, picture: Option<PathBuf>) {
             false,
         ),
     ];
-    for (i, (name, card, small, ask)) in shots.into_iter().enumerate() {
+    let only = std::env::var("CARDS").unwrap_or_default();
+    let wanted = |name: &str| only.is_empty() || only.split(',').any(|w| w == name);
+    for (i, (name, card, small, ask)) in shots.into_iter().filter(|s| wanted(s.0)).enumerate() {
         let tag = format!("g{i}");
         let card = Card { tag: tag.clone(), ..card };
         let _answer = if ask {
