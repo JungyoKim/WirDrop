@@ -53,7 +53,8 @@ impl Hub {
         let later = |label: &str| {
             tf!(
                 "{label} · 인증서는 몇 분 안에 자동으로 받습니다.",
-                "{label} · The certificate arrives in a few minutes."
+                "{label} · The certificate arrives in a few minutes.",
+                label
             )
         };
         match &progress {
@@ -129,7 +130,7 @@ impl Hub {
                     self.notify(
                         "apple-id",
                         t!("AirDrop 인증서를 받지 못했습니다", "Couldn't get the AirDrop certificate"),
-                        &tf!("{who} · 다시 로그인해 주세요.", "{who} · Sign in again."),
+                        &tf!("{who} · 다시 로그인해 주세요.", "{who} · Sign in again.", who),
                         &[(again_label, &again)],
                     );
                     return;
@@ -140,7 +141,7 @@ impl Hub {
             self.notify(
                 "apple-id",
                 t!("Apple ID에 다시 로그인해 주세요", "Sign in to Apple ID again"),
-                &tf!("{who}의 인증을 갱신하지 못했습니다.", "Couldn't renew the sign-in for {who}."),
+                &tf!("{who}의 인증을 갱신하지 못했습니다.", "Couldn't renew the sign-in for {who}.", who),
                 &[(t!("로그인", "Sign In"), &again)],
             );
         }

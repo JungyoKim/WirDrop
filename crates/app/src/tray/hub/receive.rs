@@ -26,7 +26,11 @@ impl Hub {
             self.notice(
                 &format!("recv-{id}-end"),
                 menu::WARNING_GLYPH,
-                &tf!("{}에서 받을 자리가 없습니다", "No room for files from {}", req.sender),
+                &tf!(
+                    "{sender}에서 받을 자리가 없습니다",
+                    "No room for files from {sender}",
+                    sender = req.sender
+                ),
                 &why,
                 &[],
             );
@@ -74,7 +78,12 @@ impl Hub {
         }
         tracing::warn!("request {}: {need} bytes don't fit in the {left} left ({coming} already coming)", req.id);
         let (need, left) = (crate::win::size(need), crate::win::size(left));
-        Some(tf!("{need}가 필요한데 {left} 남았습니다.", "It needs {need}, and {left} is left."))
+        Some(tf!(
+            "{need}가 필요한데 {left} 남았습니다.",
+            "It needs {need}, and {left} is left.",
+            need,
+            left
+        ))
     }
 
     pub(super) fn answer(&mut self, id: u64, accept: bool, always: bool) {
@@ -144,7 +153,7 @@ impl Hub {
             self.notice(
                 &format!("recv-{id}-end"),
                 menu::RECEIVE_GLYPH,
-                &tf!("{sender}에서 받았습니다", "Received from {sender}"),
+                &tf!("{sender}에서 받았습니다", "Received from {sender}", sender),
                 &what,
                 &buttons,
             );

@@ -574,7 +574,7 @@ impl Hub {
                 self.notice(
                     &format!("recv-{rid}-end"),
                     menu::WARNING_GLYPH,
-                    &tf!("{sender}에서 받지 못했습니다", "Couldn't receive from {sender}"),
+                    &tf!("{sender}에서 받지 못했습니다", "Couldn't receive from {sender}", sender),
                     &why,
                     &[],
                 );
@@ -719,7 +719,7 @@ impl Hub {
                 let yes = format!("signout:{}", root.display());
                 self.notify(
                     "signout",
-                    &tf!("{label}에서 로그아웃할까요?", "Sign out of {label}?"),
+                    &tf!("{label}에서 로그아웃할까요?", "Sign out of {label}?", label),
                     t!(
                         "이 PC의 AirDrop 인증서와 로그인 정보를 지웁니다.",
                         "This removes the AirDrop certificate and sign-in from this PC."
@@ -885,7 +885,7 @@ impl Hub {
     fn push(&mut self) {
         let phase = self.display_phase();
         let status = match phase {
-            Phase::Ready => tf!("준비됨 · {}", "Ready · {}", self.settings.device_name),
+            Phase::Ready => tf!("준비됨 · {name}", "Ready · {name}", name = self.settings.device_name),
             Phase::Starting | Phase::Launching => t!("USB 어댑터 연결 중…", "Connecting the USB adapter…").to_string(),
             Phase::NoAdapter => t!("USB 어댑터 없음", "No USB adapter").to_string(),
             Phase::NeedsSetup => t!(
@@ -898,7 +898,7 @@ impl Hub {
         };
         let sending = self.jobs.values().filter(|j| !j.state.is_final()).count();
         let tooltip = if sending > 0 {
-            tf!("WirDrop – 보내는 중 ({sending})", "WirDrop – Sending ({sending})")
+            tf!("WirDrop – 보내는 중 ({sending})", "WirDrop – Sending ({sending})", sending)
         } else {
             format!("WirDrop – {}", short(&status, 100))
         };

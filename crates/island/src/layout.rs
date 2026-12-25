@@ -318,30 +318,36 @@ fn input(card: &Card, field: &Field, typing: Option<&Typing>, m: &dyn Measure) -
     let close = Rect::new(w - M - CLOSE_SIZE, M + 22.0 - CLOSE_SIZE / 2.0, CLOSE_SIZE, CLOSE_SIZE);
     let text_x = M + 44.0 + 12.0;
     let text_w = close.x - 8.0 - text_x;
-    let lines: Vec<(Style, Ink, &String)> = [(Style::Title, Ink::White, &card.title), (Style::Body, Ink::Secondary, &card.detail)]
-        .into_iter()
-        .filter(|l| !l.2.is_empty())
-        .collect();
+    // 설명은 넘치면 두 줄을 씁니다: iPhone에서 확인 코드를 받는 길처럼 끝까지 읽어야 하는 것이 있습니다.
+    let detail_lines = m.lines(&card.detail, Style::Body, text_w, 2);
+    let lines: Vec<(Style, Ink, &String, u32)> = [
+        (Style::Title, Ink::White, &card.title, 1),
+        (Style::Body, Ink::Secondary, &card.detail, detail_lines),
+    ]
+    .into_iter()
+    .filter(|l| !l.2.is_empty())
+    .collect();
     const GAP: f32 = 2.0;
-    let block = lines.iter().map(|l| m.line(l.0)).sum::<f32>() + GAP * (lines.len().max(1) - 1) as f32;
-    let mut y = M + (44.0 - block) / 2.0;
-    for (style, ink, text) in lines {
-        let h = m.line(style);
+    let block = lines.iter().map(|l| m.line(l.0) * l.3 as f32).sum::<f32>() + GAP * (lines.len().max(1) - 1) as f32;
+    let row_h = block.max(44.0);
+    let mut y = M + (row_h - block) / 2.0;
+    for (style, ink, text, n) in lines {
+        let h = m.line(style) * n as f32;
         items.push(Item::Text {
             rect: Rect::new(text_x, y, text_w, h + 1.0),
             text: text.clone(),
             style,
             ink,
             right: false,
-            lines: 1,
+            lines: n,
         });
         y += h + GAP;
     }
     close_button(&mut items, close);
 
-    let row = M + 44.0 + 14.0;
+    let row = M + row_h + 14.0;
     let label = if field.action.is_empty() {
-        crate::t("확인", "OK")
+        crate::word(crate::Word::Ok)
     } else {
         field.action.as_str()
     };
@@ -446,7 +452,9 @@ fn open(card: &Card, m: &dyn Measure) -> Face {
         } else {
             Ink::Tertiary
         };
-        lines.push((Style::Small, ink, status, 1));
+        // 기다리는 동안의 말은 숫자가 아니라 문장이라 넘치면 두 줄을 씁니다.
+        let n = if waiting { m.lines(&status, Style::Small, text_w, 2) } else { 1 };
+        lines.push((Style::Small, ink, status, n));
     }
     const GAP: f32 = 2.0;
     let block_h: f32 = lines.iter().map(|(s, _, _, n)| m.line(*s) * *n as f32).sum::<f32>() + GAP * (lines.len() as f32 - 1.0);
@@ -728,6 +736,50 @@ mod tests {
         };
         assert!(face(&card, Mode::Open, &Fixed, None).spinner.is_some());
         assert!(face(&card, Mode::Small, &Fixed, None).spinner.is_some());
+    }
+
+    #[test]
+    fn a_long_hint_or_status_takes_a_second_line() {
+        let lines = |f: &Face, s: Style| {
+            f.items.iter().find_map(|i| match i {
+                Item::Text { style, lines, .. } if *style == s => Some(*lines),
+                _ => None,
+            })
+        };
+        let hint = |detail: &str| {
+            let card = Card {
+                kind: Kind::Ask,
+                title: "확인 코드".into(),
+                detail: detail.into(),
+                field: Some(Field::default()),
+                ..Card::default()
+            };
+            face(&card, Mode::Open, &Fixed, None)
+        };
+        let (short, long) = (hint("6자리 코드"), hint(&"iPhone 설정 > ".repeat(4)));
+        assert_eq!((lines(&short, Style::Body), lines(&long, Style::Body)), (Some(1), Some(2)));
+        assert!(long.h > short.h && long.h <= MAX_H, "{} {}", short.h, long.h);
+        // 입력칸은 설명 아래에 있습니다.
+        assert!(long.field.unwrap().y > short.field.unwrap().y);
+
+        let waiting = |status: &str, fraction: Option<f32>| {
+            let card = Card {
+                kind: Kind::Transfer,
+                title: "로그인 중".into(),
+                progress: Some(Progress {
+                    fraction,
+                    status: status.into(),
+                    ..Progress::default()
+                }),
+                ..Card::default()
+            };
+            lines(&face(&card, Mode::Open, &Fixed, None), Style::Small)
+        };
+        let long = "iCloud 구성 요소를 받는 중… (처음 한 번, 160 MB)";
+        assert_eq!(waiting("로그인하는 중…", None), Some(1));
+        assert_eq!(waiting(long, None), Some(2));
+        // 숫자가 바뀌는 동안은 한 줄입니다: 카드의 높이가 오락가락하지 않습니다.
+        assert_eq!(waiting(long, Some(0.4)), Some(1));
     }
 
     #[test]

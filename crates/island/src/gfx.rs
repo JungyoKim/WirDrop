@@ -23,10 +23,10 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_CONTAINER_TYPE_WOFF2, DWRITE_FACTORY_TYPE_ISOLATED, DWRITE_FONT_FACE_TYPE_TRUETYPE, DWRITE_FONT_FEATURE,
     DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_FONT_METRICS, DWRITE_FONT_SIMULATIONS_NONE, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_GLYPH_METRICS, DWRITE_GLYPH_RUN,
-    DWRITE_HIT_TEST_METRICS, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory5, IDWriteFontCollection1, IDWriteFontFace,
-    IDWriteTextFormat, IDWriteTextLayout, IDWriteTypography,
+    DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS, DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory,
+    IDWriteFactory5, IDWriteFontCollection1, IDWriteFontFace, IDWriteTextFormat, IDWriteTextLayout, IDWriteTypography,
 };
 use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, IDXGIDevice};
 use windows::Win32::Graphics::Gdi::{DeleteObject, HBITMAP, HPALETTE};
@@ -602,7 +602,7 @@ unsafe fn format(dwrite: &IDWriteFactory5, fonts: &IDWriteFontCollection1, weigh
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
             size,
-            w!("ko-kr"),
+            crate::lang().locale(),
         )?;
         f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         let sign = dwrite.CreateEllipsisTrimmingSign(&f)?;
@@ -612,6 +612,15 @@ unsafe fn format(dwrite: &IDWriteFactory5, fonts: &IDWriteFontCollection1, weigh
             delimiterCount: 0,
         };
         f.SetTrimming(&trimming, &sign)?;
+        // 줄 높이는 언제나 Pretendard의 것입니다: 없는 글자(한자, 가나, 그림 문자)를 대신 그리는 Windows
+        // 글꼴은 줄이 더 높아서, 그대로 두면 두 줄짜리 글의 둘째 줄이 자리에 들지 못하고 잘립니다.
+        let sample: Vec<u16> = "가Ag".encode_utf16().collect();
+        let mut line = [DWRITE_LINE_METRICS::default()];
+        let mut count = 0;
+        dwrite
+            .CreateTextLayout(&sample, &f, 4000.0, 200.0)?
+            .GetLineMetrics(Some(&mut line), &mut count)?;
+        f.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line[0].height, line[0].baseline)?;
         Ok(f)
     }
 }

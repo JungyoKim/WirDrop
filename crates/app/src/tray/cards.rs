@@ -80,7 +80,7 @@ impl Cards {
             glyph: Some(Glyph::device(&req.model)),
             picture: req.icon.clone(),
             title: req.sender.clone(),
-            detail: format!("{}.", wants_to_share(&what)),
+            detail: wants_to_share(&what),
             status,
             brief: req.sender.clone(),
             buttons,
@@ -97,7 +97,7 @@ impl Cards {
             kind: Kind::Transfer,
             glyph: Some(Glyph::Receive),
             picture: req.icon.clone(),
-            title: tf!("{}에서 받는 중", "Receiving from {}", req.sender),
+            title: tf!("{sender}에서 받는 중", "Receiving from {sender}", sender = req.sender),
             detail: format!("{} · {}", describe(&req.files), names(&req.files)),
             brief: t!("받는 중", "Receiving").into(),
             progress: Some(rate::bar(0, total, None, t!("받는 중…", "Receiving…"))),
@@ -131,7 +131,7 @@ impl Cards {
             } else {
                 icon.map(Path::to_path_buf)
             },
-            title: tf!("{sender}에서 받았습니다", "Received from {sender}"),
+            title: tf!("{sender}에서 받았습니다", "Received from {sender}", sender),
             detail: file_line(paths),
             status: summary.to_string(),
             brief: t!("받았습니다", "Received").into(),
@@ -151,7 +151,7 @@ impl Cards {
             kind: Kind::Result,
             glyph: Some(Glyph::Failed),
             tint: Tint::Red,
-            title: tf!("{sender}에서 받지 못했습니다", "Couldn't receive from {sender}"),
+            title: tf!("{sender}에서 받지 못했습니다", "Couldn't receive from {sender}", sender),
             detail: req.map(|r| format!("{} · {}", describe(&r.files), names(&r.files))).unwrap_or_default(),
             status: reason_text(reason),
             brief: t!("받지 못했습니다", "Not received").into(),
@@ -166,7 +166,11 @@ impl Cards {
             kind: Kind::Result,
             glyph: Some(Glyph::Failed),
             tint: Tint::Orange,
-            title: tf!("{}에서 받을 자리가 없습니다", "No room for files from {}", req.sender),
+            title: tf!(
+                "{sender}에서 받을 자리가 없습니다",
+                "No room for files from {sender}",
+                sender = req.sender
+            ),
             detail: format!("{} · {}", describe(&req.files), names(&req.files)),
             status: why.into(),
             brief: t!("저장 공간 부족", "No room").into(),
@@ -228,7 +232,7 @@ impl Cards {
             tag: format!("recv-{id}"),
             kind: Kind::Result,
             glyph: Some(Glyph::Link),
-            title: tf!("{sender}에서 링크를 받았습니다", "Link from {sender}"),
+            title: tf!("{sender}에서 링크를 받았습니다", "Link from {sender}", sender),
             detail: url.chars().take(200).collect(),
             brief: t!("링크", "Link").into(),
             ..Card::default()
@@ -243,7 +247,7 @@ impl Cards {
             tag: format!("recv-{id}"),
             kind: Kind::Result,
             glyph: Some(Glyph::Link),
-            title: tf!("{sender}에서 링크를 받았습니다", "Link from {sender}"),
+            title: tf!("{sender}에서 링크를 받았습니다", "Link from {sender}", sender),
             detail: url.into(),
             brief: t!("링크", "Link").into(),
             buttons: vec![Button::new(t!("열기", "Open"), &arg, true)],
@@ -274,7 +278,7 @@ fn button_row(buttons: &[(&str, &str)]) -> Vec<Button> {
 
 /// 보내기의 상태별 카드.
 fn send_card(job: u64, target: &str, goods: &Goods, state: &SendState, speed: Option<f64>, summary: &str) -> Card {
-    let going = tf!("{target}에 보내는 중", "Sending to {target}");
+    let going = tf!("{target}에 보내는 중", "Sending to {target}", target);
     let waiting = |brief: &str, status: &str| {
         (
             Kind::Transfer,
@@ -305,7 +309,7 @@ fn send_card(job: u64, target: &str, goods: &Goods, state: &SendState, speed: Op
             Kind::Result,
             Glyph::Done,
             Tint::Green,
-            tf!("{target}에 보냈습니다", "Sent to {target}"),
+            tf!("{target}에 보냈습니다", "Sent to {target}", target),
             t!("보냈습니다", "Sent").into(),
             summary.to_string(),
             None,
@@ -314,7 +318,7 @@ fn send_card(job: u64, target: &str, goods: &Goods, state: &SendState, speed: Op
             Kind::Result,
             Glyph::Failed,
             Tint::Orange,
-            tf!("{target}에서 거절했습니다", "{target} declined"),
+            tf!("{target}에서 거절했습니다", "{target} declined", target),
             t!("거절됨", "Declined").into(),
             String::new(),
             None,
@@ -323,7 +327,7 @@ fn send_card(job: u64, target: &str, goods: &Goods, state: &SendState, speed: Op
             Kind::Result,
             Glyph::Failed,
             Tint::Red,
-            tf!("{target}에 보내지 못했습니다", "Couldn't send to {target}"),
+            tf!("{target}에 보내지 못했습니다", "Couldn't send to {target}", target),
             t!("보내지 못했습니다", "Not sent").into(),
             reason_text(reason),
             None,
@@ -363,4 +367,87 @@ fn thumbnailable(path: &Path) -> bool {
         ext.as_str(),
         "jpg" | "jpeg" | "png" | "heic" | "heif" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "mov" | "mp4" | "m4v"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ipc::{FileInfo, NOT_FOUND};
+
+    /// 카드를 하나씩 띄워 보여 줍니다: 새 언어에서 글이 잘리지 않는지 볼 때 씁니다.
+    ///
+    ///     WIRDROP_LANG=de cargo test -p wirdrop-app -- --ignored --exact --nocapture tray::cards::tests::every_card
+    ///
+    /// ISLAND_AT은 띄울 자리(top, bottom-right, ...), CARD_FOR는 하나를 보여 주는 밀리초입니다.
+    #[test]
+    #[ignore = "puts cards on the screen, to look at"]
+    fn every_card() {
+        let env = |name: &str, usual: &str| std::env::var(name).unwrap_or_else(|_| usual.into());
+        let shown_for = std::time::Duration::from_millis(env("CARD_FOR", "2500").parse().unwrap());
+        let (events, _answers) = tokio::sync::mpsc::unbounded_channel();
+        let cards = Cards::start(events, &env("ISLAND_AT", "top")).unwrap();
+        let photo = |n: u32| FileInfo {
+            name: format!("IMG_402{n}.HEIC"),
+            size: Some(4_130_000),
+            kind: "public.heic".into(),
+        };
+        let phone = "John's iPhone";
+        let req = |id: u64| IncomingInfo {
+            id,
+            sender: phone.into(),
+            model: "iPhone17,1".into(),
+            files: vec![photo(1), photo(2), photo(3)],
+            own: false,
+            apple_id: true,
+            person: String::new(),
+            icon: None,
+        };
+        let files = Goods::Files(vec!["C:\\Users\\me\\Report.pdf".into(), "C:\\Users\\me\\Notes.txt".into()]);
+        let link = Goods::Link("https://www.example.com/news/2026".into());
+        let speed = Some(12_700_000.0);
+        let took = rate::summary(79_751_788, std::time::Duration::from_secs(95));
+        let failed = |reason: &str| SendState::Failed { reason: reason.into() };
+        let next = |name: &str| {
+            println!("CARD {name}");
+            std::thread::sleep(shown_for);
+        };
+
+        cards.ask(&req(1));
+        next("ask");
+        cards.receiving(&req(1));
+        cards.receive_progress(1, rate::bar(5_000_000, 79_751_788, speed, ""));
+        next("receiving");
+        cards.received(1, phone, &["C:\\IMG_4021.txt".into(), "C:\\b".into()], None, &took);
+        next("received");
+        cards.receive_failed(2, Some(&req(2)), phone, "connection closed");
+        next("receive-failed");
+        let (need, left) = ("12.4 GB", "3.1 GB");
+        cards.no_room(
+            &req(3),
+            &tf!("{need}가 필요한데 {left} 남았습니다.", "It needs {need}, and {left} is left.", need, left),
+        );
+        next("no-room");
+        cards.link(4, phone, "https://www.example.com/news/2026");
+        next("link");
+        cards.send_state(1, phone, &files, &SendState::Waiting, None, "");
+        next("send-waiting");
+        let sending = SendState::Progress {
+            sent: 5_000_000,
+            total: 79_751_788,
+        };
+        cards.send_state(1, phone, &files, &sending, speed, "");
+        next("sending");
+        cards.send_state(1, phone, &files, &SendState::Delivered, None, &took);
+        next("sent");
+        cards.send_state(2, phone, &link, &failed(NOT_FOUND), None, "");
+        next("send-failed");
+        cards.signing_in(t!(
+            "iCloud 구성 요소를 받는 중… (처음 한 번, 160 MB)",
+            "Downloading iCloud components… (once, 160 MB)"
+        ));
+        next("signing-in");
+        let handle = cards.handle();
+        std::thread::spawn(move || crate::signin::island_code(&handle, false));
+        next("code");
+    }
 }

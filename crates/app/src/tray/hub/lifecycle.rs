@@ -40,7 +40,8 @@ impl Hub {
                 Ok(0) => Ok(()),
                 Ok(code) => Err(tf!(
                     "설정 오류 ({code}). logs\\setup.log를 확인해 주세요.",
-                    "Setup error ({code}). See logs\\setup.log."
+                    "Setup error ({code}). See logs\\setup.log.",
+                    code
                 )),
                 Err(e) if e.raw_os_error() == Some(elevate::ERROR_CANCELLED) => {
                     Err(t!("관리자 권한을 받지 못했습니다.", "Administrator permission wasn't given.").into())

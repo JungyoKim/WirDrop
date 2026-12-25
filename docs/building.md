@@ -50,8 +50,11 @@ by hand (Actions → Release → Run workflow) to build everything without publi
 
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. CI runs
   both, plus owly's tests in `vendor/`.
-- Screen text comes in Korean and English. Set `WIRDROP_LANG=en` or `ko` to try either one
-  regardless of the Windows display language.
+- Screen text follows the Windows display language: Korean and English are in the code, and
+  Japanese, Chinese (Simplified and Traditional), German, French and Spanish are in
+  `crates/app/src/words.rs`. A text without a translation doesn't compile. `WIRDROP_LANG` (`ko`,
+  `en`, `ja`, `zh-CN`, `zh-TW`, `de`, `fr`, `es`) picks a language, and the test in
+  `crates/app/src/tray/cards.rs` shows every card in it.
 - `scripts/check-transfer.ps1` runs a loopback transfer test (Korean file names, folders, a
   declined request and a 256 MB speed run) and compares it, and the real transfers in the engine's
   log, with a baseline saved on your PC (`-SaveBaseline`).

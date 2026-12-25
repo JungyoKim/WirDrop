@@ -26,27 +26,97 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
+use windows::core::w;
+
 pub use spring::{Motion, Spring};
 pub use window::full_screen;
 
-/// 화면 문구를 영어로 쓸지. WIRDROP_LANG(ko 또는 en)이 있으면 그것을, 없으면 Windows 표시 언어를
-/// 따릅니다: 한국어면 한국어, 그 밖에는 영어. 한 번 정하면 프로세스가 끝날 때까지 같습니다.
-pub fn english() -> bool {
-    static ENGLISH: OnceLock<bool> = OnceLock::new();
-    *ENGLISH.get_or_init(|| match std::env::var("WIRDROP_LANG") {
-        Ok(lang) => !lang.trim().to_ascii_lowercase().starts_with("ko"),
+/// 화면 문구의 언어.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lang {
+    Korean,
+    English,
+    Japanese,
+    ChineseSimplified,
+    ChineseTraditional,
+    German,
+    French,
+    Spanish,
+}
+
+impl Lang {
+    /// "ko", "zh-TW" 같은 언어 태그. 모르는 언어는 영어입니다.
+    fn from_tag(tag: &str) -> Lang {
+        let tag = tag.trim().to_ascii_lowercase().replace('_', "-");
+        let mut parts = tag.split('-');
+        match parts.next().unwrap_or_default() {
+            "ko" => Lang::Korean,
+            "ja" => Lang::Japanese,
+            "zh" if parts.any(|p| matches!(p, "tw" | "hk" | "mo" | "hant")) => Lang::ChineseTraditional,
+            "zh" => Lang::ChineseSimplified,
+            "de" => Lang::German,
+            "fr" => Lang::French,
+            "es" => Lang::Spanish,
+            _ => Lang::English,
+        }
+    }
+
+    /// 글꼴에 알릴 언어: 같은 한자도 언어마다 모양이 다르고, Pretendard에 없는 글자는 이 언어의 Windows
+    /// 글꼴로 그려집니다.
+    fn locale(self) -> windows::core::PCWSTR {
+        match self {
+            Lang::Korean => w!("ko-kr"),
+            Lang::English => w!("en-us"),
+            Lang::Japanese => w!("ja-jp"),
+            Lang::ChineseSimplified => w!("zh-cn"),
+            Lang::ChineseTraditional => w!("zh-tw"),
+            Lang::German => w!("de-de"),
+            Lang::French => w!("fr-fr"),
+            Lang::Spanish => w!("es-es"),
+        }
+    }
+}
+
+/// 지금 언어. WIRDROP_LANG(ko, en, ja, zh-CN, zh-TW, de, fr, es)이 있으면 그것을, 없으면 Windows 표시
+/// 언어를 따릅니다. 한 번 정하면 프로세스가 끝날 때까지 같습니다.
+pub fn lang() -> Lang {
+    static LANG: OnceLock<Lang> = OnceLock::new();
+    *LANG.get_or_init(|| match std::env::var("WIRDROP_LANG") {
+        Ok(tag) => Lang::from_tag(&tag),
         Err(_) => {
-            // SAFETY: 인자 없는 조회.
-            let lang = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
-            // 아래 10비트가 주 언어이고 0x12가 한국어입니다.
-            lang & 0x3ff != 0x12
+            let mut name = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
+            // SAFETY: 표시 언어의 번호를 받아 그 이름("ko-KR")을 우리 버퍼에 적습니다.
+            let n = unsafe { LCIDToLocaleName(u32::from(GetUserDefaultUILanguage()), Some(&mut name), 0) };
+            Lang::from_tag(&String::from_utf16_lossy(&name[..(n as usize).saturating_sub(1)]))
         }
     })
 }
 
-/// 지금 언어의 문구 (한국어, 영어 순).
-fn t(ko: &'static str, en: &'static str) -> &'static str {
-    if english() { en } else { ko }
+/// 아일랜드가 스스로 쓰는 문구.
+#[derive(Clone, Copy)]
+enum Word {
+    Ok,
+    Close,
+    Stop,
+}
+
+fn word(word: Word) -> &'static str {
+    let [ok, close, stop] = match lang() {
+        Lang::Korean => ["확인", "닫기", "중지"],
+        Lang::English => ["OK", "Close", "Stop"],
+        Lang::Japanese => ["OK", "閉じる", "停止"],
+        Lang::ChineseSimplified => ["好", "关闭", "停止"],
+        Lang::ChineseTraditional => ["好", "關閉", "停止"],
+        Lang::German => ["OK", "Schließen", "Stoppen"],
+        Lang::French => ["OK", "Fermer", "Arrêter"],
+        Lang::Spanish => ["Aceptar", "Cerrar", "Detener"],
+    };
+    match word {
+        Word::Ok => ok,
+        Word::Close => close,
+        Word::Stop => stop,
+    }
 }
 
 /// Framework7 Icons의 아이콘 (tools/make-icons.py가 각각을 U+E000 + 여기의 번호에 둡니다).
@@ -410,7 +480,28 @@ impl Drop for Island {
 
 #[cfg(test)]
 mod tests {
-    use super::Position;
+    use super::{Lang, Position};
+
+    #[test]
+    fn a_windows_language_picks_ours() {
+        for (tag, lang) in [
+            ("ko-KR", Lang::Korean),
+            ("ja", Lang::Japanese),
+            ("zh-CN", Lang::ChineseSimplified),
+            ("zh-Hans-SG", Lang::ChineseSimplified),
+            ("zh", Lang::ChineseSimplified),
+            ("zh_TW", Lang::ChineseTraditional),
+            ("zh-Hant-HK", Lang::ChineseTraditional),
+            ("de-AT", Lang::German),
+            ("fr-CA", Lang::French),
+            ("es-MX", Lang::Spanish),
+            ("en-GB", Lang::English),
+            ("pt-BR", Lang::English),
+            ("", Lang::English),
+        ] {
+            assert_eq!(Lang::from_tag(tag), lang, "{tag}");
+        }
+    }
 
     /// Windows 기본처럼 아래쪽에 있는 작업 표시줄.
     const TASKBAR_BOTTOM: [bool; 4] = [true, false, true, true];

@@ -10,32 +10,39 @@ pub fn describe(files: &[FileInfo]) -> String {
     let videos = files.iter().filter(|f| is(f, &["movie", "video", "mpeg-4", "quicktime"])).count();
     let links = files.iter().filter(|f| f.kind == "url").count();
     let n = files.len();
-    let en = wirdrop_island::english();
     if links == n {
-        if en { count(n, "link", "links") } else { format!("링크 {n}개") }
+        if n == 1 {
+            tf!("링크 {n}개", "{n} link", n)
+        } else {
+            tf!("링크 {n}개", "{n} links", n)
+        }
     } else if photos == n {
-        if en { count(n, "photo", "photos") } else { format!("사진 {n}장") }
+        if n == 1 {
+            tf!("사진 {n}장", "{n} photo", n)
+        } else {
+            tf!("사진 {n}장", "{n} photos", n)
+        }
     } else if videos == n {
-        if en { count(n, "video", "videos") } else { format!("동영상 {n}개") }
+        if n == 1 {
+            tf!("동영상 {n}개", "{n} video", n)
+        } else {
+            tf!("동영상 {n}개", "{n} videos", n)
+        }
     } else if photos + videos == n {
-        tf!("사진·동영상 {n}개", "{n} photos and videos")
+        tf!("사진·동영상 {n}개", "{n} photos and videos", n)
+    } else if n == 1 {
+        tf!("파일 {n}개", "{n} file", n)
     } else {
-        if en { count(n, "file", "files") } else { format!("파일 {n}개") }
+        tf!("파일 {n}개", "{n} files", n)
     }
 }
 
-/// 영어로 "1 file", "2 files".
-pub fn count(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
-
-/// 받기 요청의 한 줄: "사진 3장을 보내려고 합니다", 영어로 "Wants to share 3 photos".
+/// 받기 요청의 한 줄: "사진 3장을 보내려고 합니다." ("Wants to share 3 photos.").
 pub fn wants_to_share(what: &str) -> String {
-    if wirdrop_island::english() {
-        format!("Wants to share {what}")
-    } else {
-        format!("{what}{} 보내려고 합니다", eul(what))
+    if crate::lang::lang() == wirdrop_island::Lang::Korean {
+        return format!("{what}{} 보내려고 합니다.", eul(what));
     }
+    tf!("{what}", "Wants to share {what}.", what)
 }
 
 /// word의 마지막 글자에 받침이 있으면 "을", 없으면 "를".
@@ -82,7 +89,7 @@ pub fn site(url: &str) -> &str {
 }
 
 fn and_more(first: &str, more: usize) -> String {
-    tf!("{first} 외 {more}개", "{first} and {more} more")
+    tf!("{first} 외 {more}개", "{first} and {more} more", first, more)
 }
 
 /// 받는 기기가 못 받는 이름의 파일이 폴더 안에 있습니다 (owly-airdrop: "<경로> has a name ...").
@@ -107,9 +114,9 @@ pub fn reason_text(reason: &str) -> String {
                 .file_name()
                 .map_or_else(|| reason[..at].to_string(), |n| n.to_string_lossy().into_owned());
             return if long {
-                tf!("이름이 너무 긴 파일이 있습니다: {name}", "A file's name is too long: {name}")
+                tf!("이름이 너무 긴 파일이 있습니다: {name}", "A file's name is too long: {name}", name)
             } else {
-                tf!("보낼 수 없는 이름의 파일이 있습니다: {name}", "A file's name can't be sent: {name}")
+                tf!("보낼 수 없는 이름의 파일이 있습니다: {name}", "A file's name can't be sent: {name}", name)
             };
         }
     }
@@ -127,8 +134,8 @@ pub fn reason_text(reason: &str) -> String {
         t!("기기 찾기가 멈췄습니다.", "Device search stopped.")
     } else if r.contains(crate::ipc::NOT_FOUND) {
         t!(
-            "기기를 찾지 못했습니다. 화면을 켜고 AirDrop 수신을 확인해 주세요.",
-            "Device not found. Wake its screen and check that AirDrop is on."
+            "기기를 찾지 못했습니다. 화면과 AirDrop이 켜져 있나요?",
+            "Not found. Check that its screen and AirDrop are on."
         )
     } else if r.contains(ENGINE_STOPPED) {
         t!("엔진이 멈췄습니다.", "The engine stopped.")
@@ -160,6 +167,7 @@ pub const ENGINE_STOPPED: &str = "engine stopped";
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::either;
 
     fn f(kind: &str) -> FileInfo {
         FileInfo {
@@ -185,13 +193,13 @@ mod tests {
 
     #[test]
     fn describes_offers() {
-        assert_eq!(describe(&[f("public.jpeg"), f("public.heic")]), t!("사진 2장", "2 photos"));
-        assert_eq!(describe(&[f("com.apple.quicktime-movie")]), t!("동영상 1개", "1 video"));
+        assert_eq!(describe(&[f("public.jpeg"), f("public.heic")]), either("사진 2장", "2 photos"));
+        assert_eq!(describe(&[f("com.apple.quicktime-movie")]), either("동영상 1개", "1 video"));
         assert_eq!(
             describe(&[f("public.jpeg"), f("public.mpeg-4")]),
-            t!("사진·동영상 2개", "2 photos and videos")
+            either("사진·동영상 2개", "2 photos and videos")
         );
-        assert_eq!(describe(&[f("com.adobe.pdf")]), t!("파일 1개", "1 file"));
+        assert_eq!(describe(&[f("com.adobe.pdf")]), either("파일 1개", "1 file"));
         assert_eq!(eul("사진 2장"), "을");
         assert_eq!(eul("파일 1개"), "를");
     }
@@ -200,21 +208,24 @@ mod tests {
     fn reasons_are_said_plainly() {
         assert_eq!(
             reason_text("Connection reset by peer"),
-            t!("연결이 끊겼습니다.", "The connection was lost.")
+            either("연결이 끊겼습니다.", "The connection was lost.")
         );
-        assert_eq!(reason_text(ENGINE_STOPPED), t!("엔진이 멈췄습니다.", "The engine stopped."));
+        assert_eq!(reason_text(ENGINE_STOPPED), either("엔진이 멈췄습니다.", "The engine stopped."));
         assert_eq!(
             reason_text("acceptance timed out"),
-            t!("상대가 응답하지 않았습니다.", "The other device didn't answer.")
+            either("상대가 응답하지 않았습니다.", "The other device didn't answer.")
         );
         assert_eq!(
             reason_text("파일 쓰기 실패 (os error 112)"),
-            t!("저장 공간이 부족합니다.", "Not enough storage.")
+            either("저장 공간이 부족합니다.", "Not enough storage.")
         );
         let long = r"C:\사진\여행 기록.jpg has a name too long for the receiver (300 bytes, at most 255)";
         assert_eq!(
             reason_text(long),
-            tf!("이름이 너무 긴 파일이 있습니다: {}", "A file's name is too long: {}", "여행 기록.jpg")
+            either(
+                "이름이 너무 긴 파일이 있습니다: 여행 기록.jpg",
+                "A file's name is too long: 여행 기록.jpg"
+            )
         );
     }
 }

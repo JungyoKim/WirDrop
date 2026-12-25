@@ -12,13 +12,21 @@ use wirdrop_island::{Answer, Button, Card, Field, Glyph, Island, Kind, Position,
 
 /// 지금 언어의 문구 (한국어, 영어 순).
 fn t(ko: &'static str, en: &'static str) -> &'static str {
-    if wirdrop_island::english() { en } else { ko }
+    if wirdrop_island::lang() == wirdrop_island::Lang::Korean {
+        ko
+    } else {
+        en
+    }
 }
 
 /// 지금 언어의 format! (한국어, 영어 순).
 macro_rules! tf {
     ($ko:literal, $en:literal) => {
-        if wirdrop_island::english() { format!($en) } else { format!($ko) }
+        if wirdrop_island::lang() == wirdrop_island::Lang::Korean {
+            format!($ko)
+        } else {
+            format!($en)
+        }
     };
 }
 

@@ -43,7 +43,7 @@ pub fn bar(done: u64, total: u64, speed: Option<f64>, idle: &str) -> Progress {
     let status = match speed.filter(|s| *s >= 1.0) {
         Some(s) if total > done => {
             let left = duration((total - done) as f64 / s);
-            tf!("{}/s · {left} 남음", "{}/s · {left} left", size(s as u64))
+            tf!("{speed}/s · {left} 남음", "{speed}/s · {left} left", speed = size(s as u64), left)
         }
         Some(s) => format!("{}/s", size(s as u64)),
         None => idle.to_string(),
@@ -70,14 +70,20 @@ pub fn summary(bytes: u64, took: Duration) -> String {
         size(bytes)
     } else {
         let (amount, took, speed) = (size(bytes), elapsed(secs), size((bytes as f64 / secs) as u64));
-        tf!("{amount} · {took} · 평균 {speed}/s", "{amount} · {took} · avg {speed}/s")
+        tf!(
+            "{amount} · {took} · 평균 {speed}/s",
+            "{amount} · {took} · avg {speed}/s",
+            amount,
+            took,
+            speed
+        )
     }
 }
 
 /// 1분 안쪽은 "6.3초" ("6.3 s"), 그 위는 [duration]처럼.
 fn elapsed(secs: f64) -> String {
     if secs < 59.95 {
-        tf!("{secs:.1}초", "{secs:.1} s")
+        tf!("{secs}초", "{secs} s", secs = crate::lang::decimal(format!("{secs:.1}")))
     } else {
         duration(secs)
     }
@@ -88,29 +94,30 @@ fn duration(secs: f64) -> String {
     let s = secs.ceil().max(1.0) as u64;
     let (m, h) = (s / 60, s / 3600);
     match s {
-        0..60 => tf!("{s}초", "{s} s"),
-        60..3600 if s.is_multiple_of(60) => tf!("{m}분", "{m} min"),
-        60..3600 => tf!("{m}분 {}초", "{m} min {} s", s % 60),
-        _ => tf!("{h}시간 {}분", "{h} h {} min", s % 3600 / 60),
+        0..60 => tf!("{secs}초", "{secs} s", secs = s),
+        60..3600 if s.is_multiple_of(60) => tf!("{m}분", "{m} min", m),
+        60..3600 => tf!("{m}분 {s}초", "{m} min {s} s", m, s = s % 60),
+        _ => tf!("{h}시간 {m}분", "{h} h {m} min", h, m = s % 3600 / 60),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::either;
 
     #[test]
     fn summary_has_the_time() {
         let s = summary(79_751_788, Duration::from_millis(6340));
-        assert!(s.contains(t!("6.3초", "6.3 s")) && s.contains(t!("평균", "avg")), "{s}");
-        assert!(summary(79_751_788, Duration::from_secs(95)).contains(t!("1분 35초", "1 min 35 s")));
+        assert!(s.contains(either("6.3초", "6.3 s")) && s.contains(either("평균", "avg")), "{s}");
+        assert!(summary(79_751_788, Duration::from_secs(95)).contains(either("1분 35초", "1 min 35 s")));
     }
 
     #[test]
     fn a_bar_says_how_far_and_how_fast() {
         let p = bar(25, 100, Some(10.0), "");
         assert_eq!(p.fraction, Some(0.25));
-        assert!(p.status.contains(t!("남음", "left")), "{}", p.status);
+        assert!(p.status.contains(either("남음", "left")), "{}", p.status);
         assert_eq!(bar(0, 0, None, "").fraction, None);
     }
 }

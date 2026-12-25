@@ -328,10 +328,10 @@ pub fn free_space(dir: &Path) -> Option<u64> {
     Some(free)
 }
 
-/// "12.3 MB"
+/// "12.3 MB" (프랑스어로 "12,3 Mo").
 pub fn size(bytes: u64) -> String {
     let b = bytes as f64;
-    if b >= 1e9 {
+    let text = if b >= 1e9 {
         format!("{:.1} GB", b / 1e9)
     } else if b >= 1e6 {
         format!("{:.1} MB", b / 1e6)
@@ -339,7 +339,13 @@ pub fn size(bytes: u64) -> String {
         format!("{:.0} KB", b / 1e3)
     } else {
         format!("{bytes} B")
+    };
+    let text = crate::lang::decimal(text);
+    if crate::lang::lang() == wirdrop_island::Lang::French {
+        // 프랑스어로 바이트는 "octet"입니다.
+        return text.replace('B', "o");
     }
+    text
 }
 
 /// exe를 돌리는 프로세스를 모두 끝냅니다: 죽은 엔진이 어댑터를 쥔 채 남긴 usbfwd. 끝낸 수를

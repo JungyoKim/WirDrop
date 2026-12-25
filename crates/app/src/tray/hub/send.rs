@@ -98,11 +98,15 @@ impl Hub {
         }
         let ended = match &state {
             SendState::Failed { reason } => Some((
-                tf!("{}에 보내지 못했습니다", "Couldn't send to {}", j.target.name),
+                tf!("{target}에 보내지 못했습니다", "Couldn't send to {target}", target = j.target.name),
                 text::reason_text(reason),
                 text::worth_retrying(reason),
             )),
-            SendState::Declined => Some((tf!("{}에서 거절했습니다", "{} declined", j.target.name), String::new(), false)),
+            SendState::Declined => Some((
+                tf!("{target}에서 거절했습니다", "{target} declined", target = j.target.name),
+                String::new(),
+                false,
+            )),
             _ => None,
         };
         if matches!(state, SendState::Delivered | SendState::Declined | SendState::Cancelled) {

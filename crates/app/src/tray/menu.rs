@@ -93,7 +93,7 @@ fn version_item(s: &Snapshot) -> Entry {
         return Entry::label(t!("업데이트하는 중…", "Updating…")).glyph(UPDATE);
     }
     match &s.update {
-        Some(version) => Entry::item("update", tf!("새 버전 {version} 설치", "Install {version}")).glyph(UPDATE),
+        Some(version) => Entry::item("update", tf!("새 버전 {version} 설치", "Install {version}", version)).glyph(UPDATE),
         None => Entry::label(format!("WirDrop {}", s.version)),
     }
 }
@@ -122,14 +122,14 @@ fn transfer_items(s: &Snapshot) -> Vec<Entry> {
         items.push(Entry::sub(format!("{} · {}", ask.sender, ask.what), answers(ask.id, ask.apple_id)).glyph(device_glyph(Some(&ask.model))));
     }
     for sender in &s.receiving {
-        items.push(Entry::label(tf!("{sender}에서 받는 중…", "Receiving from {sender}…")).glyph(RECEIVE));
+        items.push(Entry::label(tf!("{sender}에서 받는 중…", "Receiving from {sender}…", sender)).glyph(RECEIVE));
     }
     for job in s.jobs.iter().filter(|j| !j.state.is_final()) {
         let done = match job.state {
             crate::ipc::SendState::Progress { sent, total } if total > 0 => format!(" · {}%", sent * 100 / total),
             _ => String::new(),
         };
-        items.push(Entry::label(tf!("{}에 보내는 중{done}", "Sending to {}{done}", job.target)).glyph(SEND));
+        items.push(Entry::label(tf!("{target}에 보내는 중{done}", "Sending to {target}{done}", target = job.target, done)).glyph(SEND));
     }
     if !items.is_empty() {
         items.insert(0, Entry::separator());
@@ -176,10 +176,13 @@ pub fn notice_entries(glyph: char, title: &str, detail: &str, buttons: &[(&str, 
 /// "share:<기기 이름>"). 바꿀 때를 알도록 기기와 그 밖에 보여 주는 말도 돌려줍니다.
 pub fn share_entries(view: &TrayView, goods: &Goods) -> (Vec<Entry>, Vec<Device>, String) {
     let what = match goods.files() {
-        [] => tf!("링크 · {}", "Link · {}", super::text::site(&super::text::goods_line(goods))),
+        [] => {
+            let url = super::text::goods_line(goods);
+            tf!("링크 · {site}", "Link · {site}", site = super::text::site(&url))
+        }
         [one] => one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        many if many.iter().any(|f| f.is_dir()) => tf!("항목 {}개", "{} items", many.len()),
-        many => tf!("파일 {}개", "{} files", many.len()),
+        many if many.iter().any(|f| f.is_dir()) => tf!("항목 {n}개", "{n} items", n = many.len()),
+        many => tf!("파일 {n}개", "{n} files", n = many.len()),
     };
     let devices: Vec<Device> = view
         .snapshot

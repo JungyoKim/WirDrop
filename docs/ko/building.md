@@ -50,8 +50,10 @@ wirdrop-cli send .\photo.jpg --to iPhone
 
 - `cargo clippy --workspace --all-targets -- -D warnings`와 `cargo test --workspace`. CI가 둘 다,
   그리고 `vendor/`의 owly 테스트도 돌립니다.
-- 화면 문구는 한국어와 영어가 있습니다. `WIRDROP_LANG=en`이나 `ko`로 Windows 표시 언어와 관계없이
-  골라 볼 수 있습니다.
+- 화면 문구는 Windows 표시 언어를 따릅니다. 한국어와 영어는 코드에, 일본어, 중국어(간체, 번체),
+  독일어, 프랑스어, 스페인어는 `crates/app/src/words.rs`에 있습니다. 번역이 빠진 문구는 컴파일되지
+  않습니다. `WIRDROP_LANG`(`ko`, `en`, `ja`, `zh-CN`, `zh-TW`, `de`, `fr`, `es`)으로 언어를 고를 수
+  있고, `crates/app/src/tray/cards.rs`의 시험이 그 언어로 모든 카드를 띄워 줍니다.
 - `scripts/check-transfer.ps1`은 루프백 전송 테스트(한글 파일 이름, 폴더, 거절, 256 MB 속도)를
   돌리고, 그 결과와 엔진 로그의 실제 전송을 내 PC에 저장한 기준선(`-SaveBaseline`)과 견줍니다.
 - 8 GiB부터는 CPIO 대신 ZIP으로 묶어 주고받습니다. 이 테스트는 임시 폴더에 17 GB가 필요해 따로

@@ -188,7 +188,8 @@ pub fn start_engine() -> io::Result<()> {
             code => {
                 return Err(io::Error::other(tf!(
                     "서비스 설치가 {code} 코드로 끝났습니다 (setup.log)",
-                    "Service setup ended with code {code} (setup.log)"
+                    "Service setup ended with code {code} (setup.log)",
+                    code
                 )));
             }
         }

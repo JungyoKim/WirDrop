@@ -111,7 +111,7 @@ fn sign_in(root: Option<&Path>, send: &dyn Fn(Progress), island: &Handle) -> Res
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|e| tf!("로그인 도구를 시작하지 못했습니다. ({e})", "The sign-in tool didn't start. ({e})"))?;
+        .map_err(|e| tf!("로그인 도구를 시작하지 못했습니다. ({e})", "The sign-in tool didn't start. ({e})", e))?;
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let mut request = serde_json::json!({ "email": email, "password": password, "model": "MacPro7,1" }).to_string();
@@ -192,7 +192,7 @@ fn ask_island(island: &Handle, known: Option<&str>, root: Option<&Path>) -> Resu
         return Err(Failure::already(&other));
     }
     let detail = if known.is_some() {
-        tf!("{email}에 다시 로그인합니다", "Signing in to {email} again")
+        tf!("{email}에 다시 로그인합니다", "Signing in to {email} again", email)
     } else {
         email.clone()
     };
@@ -215,7 +215,7 @@ fn already_here(email: &str, root: Option<&Path>) -> Option<PathBuf> {
 
 /// 아일랜드에 입력한 확인 코드 (공백은 뺍니다). 입력할 때까지 다시 묻고, 닫으면 None. sent: Apple이
 /// 계정의 기기에 코드를 띄웠습니다.
-fn island_code(island: &Handle, sent: bool) -> Option<String> {
+pub(crate) fn island_code(island: &Handle, sent: bool) -> Option<String> {
     let hint = if sent {
         t!("Apple 기기에 표시된 6자리 코드", "The 6-digit code on your Apple device")
     } else {
