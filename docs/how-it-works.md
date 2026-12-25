@@ -107,11 +107,16 @@ while a transfer runs, moving only the adapter's primary channel (under a millis
 iPhone 17 Pro on a network on 153 and the T3U Nano, a 1.26 GB video reached the PC in 51 s
 (24.4 MB/s) instead of 173 s (7.3 MB/s), as fast as with the network on 149.
 
+With the BE6500UA, WirDrop also follows it to 36, 40, 44 and 48, which is another 80 MHz: that hop
+takes 3 ms. We switched following on and off every two seconds during one 1.26 GB transfer each
+way, with the network on 36. Receiving ran at 50 MB/s with it and 38 MB/s without. Sending ran at
+44 MB/s either way.
+
 ## Known limits
 
 - Two adapter models (BE6500UA and T3U Nano), on 5 GHz channel 149, and on 153, 157 or 161 with
-  an iPhone during a transfer. In countries on channel 44, on that, and on 36, 40 or 48. That has
-  been tried only without an iPhone so far.
+  an iPhone during a transfer. The BE6500UA also uses 36, 40, 44 and 48 then. In countries on
+  channel 44, on that, and on 36, 40 or 48. That has been tried only without an iPhone so far.
 - Speed depends on how long the iPhone stays on those channels, which the iPhone decides. An
   iPhone on a Wi-Fi network on any other channel is reached only while it's on 149 (or 44).
 - Sometimes the iPhone's share sheet needs reopening before the PC appears.
