@@ -122,6 +122,14 @@ Space로 누르고, Esc로 돌아갑니다. 화면 읽기 프로그램은 UI Aut
 한 번만 보입니다. 주인의 폰에는 내 기기로, 다른 사람에게는 이름으로 보입니다.
 </details>
 
+<details>
+<summary><b>잘 안 될 때는 무엇을 보내면 되나요?</b></summary>
+
+트레이 메뉴에서 **로그 모으기**를 고르세요. 바탕 화면에 `WirDrop-logs.zip`이 생깁니다. 이름과 주소,
+파일 이름은 가려져 있고 Apple ID 로그인 정보는 들어 있지 않습니다. WirDrop이 어디로 보내지는 않으니,
+열어 본 뒤 [이슈](https://github.com/JungyoKim/WirDrop/issues)에 붙여 주세요.
+</details>
+
 ## 더 알아보기
 
 - [모든 화면](../docs/ko/screens.md): WirDrop이 보여 주는 모든 카드와 메뉴

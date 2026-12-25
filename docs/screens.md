@@ -16,14 +16,15 @@ under **Notification position** in the tray menu.
 A request with its preview, the transfer with speed and time left, the small pill, and the result.
 **Always Accept** is offered for people whose iPhone proves its Apple ID; anyone can copy a device
 name. Received files are marked as downloaded, so Windows checks a program before it runs and Office
-opens documents in Protected View first.
+opens documents in Protected View first. A request that doesn't fit on the disk is declined, and the
+card says how much space it needs.
 
 <img src="../assets/screenshots/en/all-receive.png" alt="Receiving cards" width="480">
 
 ### Sending
 
 Getting the adapter ready, looking for the device, waiting for it to accept, sending, and how it
-ended.
+ended. A send that failed on the way has a **Send Again** button.
 
 <img src="../assets/screenshots/en/all-send.png" alt="Sending cards" width="480">
 
@@ -43,7 +44,8 @@ Sign-in asks for the Apple ID, the password and, if needed, a verification code,
 
 Receive sets who can send to this PC (Off, Contacts only, Everyone) and how known devices are
 treated. Below it are the folder for received files, this PC's AirDrop name and the Mac it shows
-as on an iPhone, your Apple IDs, and where the island appears.
+as on an iPhone, your Apple IDs, and where the island appears. **Gather logs** puts a ZIP on your
+desktop to attach to a bug report, with names, addresses and file names masked.
 
 <img src="../assets/screenshots/en/menu.png" alt="The tray menu with Receive open" width="420">
 <img src="../assets/screenshots/en/menu-apple-id.png" alt="The Apple ID submenu" width="420">

@@ -124,6 +124,14 @@ Yes. Each person can add their own Apple ID, as each user on a Mac has one. Ever
 PC once: as one of its own devices for its owner, by name for everyone else.
 </details>
 
+<details>
+<summary><b>Something isn't working. What should I send?</b></summary>
+
+Choose **Gather logs** in the tray menu. It puts `WirDrop-logs.zip` on your desktop, with names,
+addresses and file names masked and your Apple ID sign-in left out. WirDrop doesn't send it
+anywhere: look inside, then attach it to an [issue](https://github.com/JungyoKim/WirDrop/issues).
+</details>
+
 ## Learn more
 
 - [All screens](docs/screens.md): every card and menu WirDrop shows

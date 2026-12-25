@@ -110,7 +110,8 @@ fn tray() -> Vec<Entry> {
         Entry::sub(t("알림 위치", "Notification position"), island).glyph(BELL),
         Entry::toggle("autostart", t("부팅 시 켜기", "Open at boot"), true),
         Entry::separator(),
-        Entry::label("WirDrop 0.2.7"),
+        Entry::label("WirDrop 0.2.18"),
+        Entry::item("logs", t("로그 모으기", "Gather logs")).glyph('\u{F0E3}'),
         Entry::item("exit", t("종료", "Quit")).glyph(POWER),
     ]
 }
