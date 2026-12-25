@@ -69,12 +69,22 @@ fn and_more(first: &str, more: usize) -> String {
     tf!("{first} 외 {more}개", "{first} and {more} more")
 }
 
+/// 받는 기기가 못 받는 이름의 파일이 폴더 안에 있습니다 (owly-airdrop: "<경로> has a name ...").
+const TOO_LONG_NAME: &str = " has a name too long";
+const REFUSED_NAME: &str = " has a name the receiver can't take";
+
+/// 같은 파일을 그대로 다시 보내면 될 수도 있는 까닭인지: 파일 자체가 문제면 아닙니다.
+pub fn worth_retrying(reason: &str) -> bool {
+    ![TOO_LONG_NAME, REFUSED_NAME, " has no UTF-8 file name", " is too large for a"]
+        .iter()
+        .any(|m| reason.contains(m))
+}
+
 /// 전송이 멈춘 까닭을 지금 언어의 짧은 말로. owly, 엔진, Windows의 문구(영어, 또는 os error 번호가
 /// 붙은 Windows 언어의 글)를 쉬운 말로 바꿉니다.
 pub fn reason_text(reason: &str) -> String {
     let r = reason.to_ascii_lowercase();
-    // 폴더 안에 받는 기기가 못 받는 이름의 파일이 있습니다 (owly-airdrop: "<경로> has a name ...").
-    for (mark, long) in [(" has a name too long", true), (" has a name the receiver can't take", false)] {
+    for (mark, long) in [(TOO_LONG_NAME, true), (REFUSED_NAME, false)] {
         if let Some(at) = reason.find(mark) {
             let path = std::path::Path::new(&reason[..at]);
             let name = path
@@ -141,6 +151,14 @@ mod tests {
             size: None,
             kind: kind.into(),
         }
+    }
+
+    #[test]
+    fn a_file_that_cant_go_isnt_sent_again() {
+        assert!(worth_retrying("connection closed before a response"));
+        assert!(worth_retrying(crate::ipc::NOT_FOUND));
+        assert!(!worth_retrying("D:\\a\\b.txt has a name too long for the receiver"));
+        assert!(!worth_retrying("D:\\a.zip is too large for an archive"));
     }
 
     #[test]

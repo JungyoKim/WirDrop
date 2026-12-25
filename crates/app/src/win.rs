@@ -319,6 +319,15 @@ pub fn kill_running(exe: &Path) -> usize {
         while more {
             let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
             if String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase() == name
+/// 이 사용자가 dir의 드라이브에 더 쓸 수 있는 바이트. 네트워크 폴더도 됩니다. 알 수 없으면 None.
+pub fn free_space(dir: &Path) -> Option<u64> {
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let mut free = 0u64;
+    // SAFETY: 값 하나를 쓸 지역 변수.
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(dir), Some(&mut free), None, None) }.ok()?;
+    Some(free)
+}
+
                 && let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, false, entry.th32ProcessID)
             {
                 let mut buf = [0u16; 1024];

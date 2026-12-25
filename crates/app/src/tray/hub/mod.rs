@@ -100,6 +100,8 @@ struct Ask {
     drawn: Option<Instant>,
 }
 
+    /// 지금까지 받은 바이트.
+    done: u64,
 impl Ask {
     fn new(info: IncomingInfo, asked: Option<Instant>) -> Self {
         Ask {
@@ -111,8 +113,14 @@ impl Ask {
         }
     }
 
+            done: 0,
     fn total(&self) -> u64 {
-        self.info.files.iter().filter_map(|f| f.size).sum()
+        self.info.files.iter().filter_map(|f| f.size).fold(0, u64::saturating_add)
+    }
+
+    /// 아직 받지 않은 바이트.
+    fn left(&self) -> u64 {
+        self.total().saturating_sub(self.done)
     }
 }
 
@@ -780,6 +788,7 @@ impl Hub {
                 AppleAccount {
                     label: crate::paths::apple_id_label(&root, i),
                     root,
+            ("again", Some(job)) => self.send_again(job),
                 }
             })
             .collect();

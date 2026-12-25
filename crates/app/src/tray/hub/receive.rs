@@ -16,6 +16,22 @@ impl Hub {
             }
         };
         tracing::info!("request {id} from {} (own: {}): {decision:?}", req.sender, req.own);
+        if decision != Some(false)
+            && let Some(why) = self.no_room(&req)
+        {
+            self.to_engine(Msg::Answer { id, accept: false });
+            if let Some(c) = &self.cards {
+                c.no_room(&req, &why);
+            }
+            self.notice(
+                &format!("recv-{id}-end"),
+                menu::WARNING_GLYPH,
+                &tf!("{}에서 받을 자리가 없습니다", "No room for files from {}", req.sender),
+                &why,
+                &[],
+            );
+            return;
+        }
         match decision {
             Some(accept) => {
                 self.to_engine(Msg::Answer { id, accept });
@@ -43,6 +59,22 @@ impl Hub {
                 self.push();
             }
         }
+    }
+
+    /// 요청한 것이 저장할 폴더의 드라이브에 다 들어가지 않으면 그 까닭. 받다가 드라이브가 차서 끊기는
+    /// 것보다 먼저 말하는 편이 낫습니다. 이미 받고 있는 것이 쓸 자리도 셉니다. 크기나 남은 자리를 모르면
+    /// 그냥 받습니다.
+    fn no_room(&self, req: &IncomingInfo) -> Option<String> {
+        let need: u64 = req.files.iter().filter_map(|f| f.size).fold(0, u64::saturating_add);
+        let free = crate::win::free_space(&self.settings.save_dir)?;
+        let coming: u64 = self.asks.values().filter(|a| a.asked.is_none()).map(Ask::left).sum();
+        let left = free.saturating_sub(coming);
+        if need <= left {
+            return None;
+        }
+        tracing::warn!("request {}: {need} bytes don't fit in the {left} left ({coming} already coming)", req.id);
+        let (need, left) = (crate::win::size(need), crate::win::size(left));
+        Some(tf!("{need}가 필요한데 {left} 남았습니다.", "It needs {need}, and {left} is left."))
     }
 
     pub(super) fn answer(&mut self, id: u64, accept: bool, always: bool) {
@@ -80,6 +112,7 @@ impl Hub {
     pub(super) fn receive_progress(&mut self, id: u64, done: u64) {
         let Some(ask) = self.asks.get_mut(&id) else { return };
         ask.rate.add(done);
+        ask.done = done;
         if ask.drawn.is_some_and(|t| t.elapsed() < DRAW_EVERY) {
             return;
         }

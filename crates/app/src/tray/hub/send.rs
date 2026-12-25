@@ -97,15 +97,39 @@ impl Hub {
             SendState::Failed { reason } => Some((
                 tf!("{}에 보내지 못했습니다", "Couldn't send to {}", j.target.name),
                 text::reason_text(reason),
+                text::worth_retrying(reason),
             )),
-            SendState::Declined => Some((tf!("{}에서 거절했습니다", "{} declined", j.target.name), String::new())),
+            SendState::Declined => Some((tf!("{}에서 거절했습니다", "{} declined", j.target.name), String::new(), false)),
             _ => None,
         };
         j.state = state;
-        if let Some((title, why)) = ended {
-            self.notice(&format!("send-{job}-end"), menu::WARNING_GLYPH, &title, &why, &[]);
+        if let Some((title, why, retry)) = ended {
+            let again = format!("again:{job}");
+            let buttons = [(t!("다시 보내기", "Send Again"), again.as_str())];
+            self.notice(
+                &format!("send-{job}-end"),
+                menu::WARNING_GLYPH,
+                &title,
+                &why,
+                if retry { &buttons } else { &[] },
+            );
         }
         self.push();
+    }
+
+    /// 끝난 작업의 파일을 같은 기기로 다시 보냅니다 (실패 카드의 버튼). 그새 사라진 파일은 빼고
+    /// 보냅니다 ([Hub::new_job]).
+    pub(super) fn send_again(&mut self, job: u64) {
+        let Some(j) = self.jobs.get(&job).filter(|j| j.state.is_final()) else {
+            return;
+        };
+        let (target, files) = (j.target.clone(), j.files.clone());
+        // 한 번 누르면 끝입니다: 카드도 새 작업의 것으로 바뀝니다.
+        self.jobs.remove(&job);
+        if let Some(c) = &self.cards {
+            c.remove(&format!("send-{job}"));
+        }
+        self.new_job(target, files);
     }
 
     pub(super) fn cancel(&mut self, job: u64) {

@@ -8,7 +8,7 @@ use wirdrop_island::{Button, Card, Glyph, Handle, Island, Kind, Position, Progre
 
 use super::hub::HubEvent;
 use super::rate;
-use super::text::{describe, file_line, names, reason_text, wants_to_share};
+use super::text::{describe, file_line, names, reason_text, wants_to_share, worth_retrying};
 use crate::ipc::{IncomingInfo, SendState};
 
 pub struct Cards {
@@ -155,6 +155,21 @@ impl Cards {
             detail: req.map(|r| format!("{} · {}", describe(&r.files), names(&r.files))).unwrap_or_default(),
             status: reason_text(reason),
             brief: t!("받지 못했습니다", "Not received").into(),
+            ..Card::default()
+        });
+    }
+
+    /// 저장할 곳에 자리가 모자라 받지 않았습니다.
+    pub fn no_room(&self, req: &IncomingInfo, why: &str) {
+        self.show(Card {
+            tag: format!("recv-{}", req.id),
+            kind: Kind::Result,
+            glyph: Some(Glyph::Failed),
+            tint: Tint::Orange,
+            title: tf!("{}에서 받을 자리가 없습니다", "No room for files from {}", req.sender),
+            detail: format!("{} · {}", describe(&req.files), names(&req.files)),
+            status: why.into(),
+            brief: t!("저장 공간 부족", "No room").into(),
             ..Card::default()
         });
     }
@@ -316,6 +331,12 @@ fn send_card(job: u64, target: &str, files: &[PathBuf], state: &SendState, speed
         SendState::Cancelled => (Kind::Info, Glyph::Info, Tint::Gray, String::new(), String::new(), String::new(), None),
     };
     let picture = files.first().filter(|f| thumbnailable(f)).cloned();
+    let buttons = match state {
+        SendState::Failed { reason } if worth_retrying(reason) => {
+            vec![Button::new(t!("다시 보내기", "Send Again"), &format!("again:{job}"), true)]
+        }
+        _ => Vec::new(),
+    };
     // 진행 중인 보내기는 멈출 수 있습니다 (카드의 ■).
     let cancel = (kind == Kind::Transfer).then(|| format!("cancel:{job}"));
     Card {
@@ -330,6 +351,7 @@ fn send_card(job: u64, target: &str, files: &[PathBuf], state: &SendState, speed
         brief,
         progress,
         cancel,
+        buttons,
         ..Card::default()
     }
 }

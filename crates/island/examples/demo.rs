@@ -164,6 +164,7 @@ fn send_failed() -> Card {
     let to = tablet();
     Card {
         tag: "send-2".into(),
+        buttons: buttons(&[t("다시 보내기", "Send Again")]),
         ..result(
             Glyph::Failed,
             Tint::Red,
@@ -470,6 +471,19 @@ fn gallery(island: &Island, picture: Option<PathBuf>) {
                 report(),
                 "",
                 t("거절됨", "Declined"),
+            ),
+            false,
+            false,
+        ),
+        (
+            "receive-no-room",
+            result(
+                Glyph::Failed,
+                Tint::Orange,
+                tf!("{from}에서 받을 자리가 없습니다", "No room for files from {from}"),
+                t("동영상 1개 · 여행.mov", "1 video · Trip.mov"),
+                t("8.6 GB가 필요한데 D:에 3.1 GB 남았습니다.", "Needs 8.6 GB, and D: has 3.1 GB left."),
+                t("저장 공간 부족", "No room"),
             ),
             false,
             false,
