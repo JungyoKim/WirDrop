@@ -123,6 +123,9 @@ impl Vht {
 /// MCS1-3).
 const WEAKER: [(f32, Vht); 3] = [(40.0, Vht::new(2, 3)), (32.0, Vht::new(2, 1)), (26.0, Vht::new(1, 1))];
 
+/// 상대 하나에게 이 속도(nss, mcs)로 보내려던 프레임들.
+type PeerRate = ([u8; 6], (u8, u8));
+
 /// nss/mcs[/sgi[/ldpc]].
 fn parse_vht(k: &str) -> Option<Vht> {
     let v = std::env::var(k).ok()?;
@@ -411,7 +414,7 @@ struct Relay {
     /// 마지막으로 간 단계 (바뀌면 로그에 남김).
     far_vht: Vht,
     far_rssi: f32,
-    rate_step: Mutex<HashMap<[u8; 6], usize>>,
+    rate_step: Mutex<HashMap<PeerRate, usize>>,
     ba: Mutex<BaTable>,
     reorder_ms: u64,
     ro: Mutex<HashMap<u64, Reorder>>,
@@ -673,10 +676,17 @@ impl Relay {
             .min_by_key(|(_, (_, r))| r.speed())
             .map_or((0, v), |(i, (_, r))| (i + 1, r));
         let Ok(peer) = <[u8; 6]>::try_from(dst) else { return rate };
-        if self.rate_step.lock().unwrap().insert(peer, step) != Some(step) {
+        if self.step_changed(peer, v, step) {
             log!("{} heard at RSSI {rssi:.0}: data at {}", mac_str(dst), rate.name());
         }
         rate
+    }
+
+    /// v로 보내려던 것의 단계가 그 상대에게 지난번과 다른지. 데이터와 ACK는 v가 달라 따로 봅니다: 함께
+    /// 보면 약한 상대와 주고받는 동안 둘이 번갈아 바뀐 것으로 보여 프레임마다 로그 한 줄이 남았습니다.
+    fn step_changed(&self, peer: [u8; 6], v: Vht, step: usize) -> bool {
+        let before = self.rate_step.lock().unwrap().insert((peer, (v.nss, v.mcs)), step);
+        before.unwrap_or(0) != step
     }
 
     fn add_crc(&self, c: &wirdrop_radio::rtl8822b::phy::PhyCounters) {
@@ -974,7 +984,7 @@ impl Relay {
             .unwrap()
             .retain(|_, r| r.stored > 0 || now.saturating_duration_since(r.last) < QUIET);
         let peers = self.peers.lock().unwrap();
-        self.rate_step.lock().unwrap().retain(|mac, _| peers.contains_key(mac));
+        self.rate_step.lock().unwrap().retain(|(mac, _), _| peers.contains_key(mac));
     }
 
     // ---- 받기
@@ -2509,6 +2519,17 @@ mod tests {
             ..Relay::idle(OURS, sock, 149)
         };
         (relay, host)
+    }
+
+    #[test]
+    fn a_weaker_rate_is_said_once_for_data_and_acks() {
+        let (relay, _host) = relay();
+        let (data, ack) = (Vht::new(2, 7), Vht::new(2, 5));
+        assert!(!relay.step_changed(PHONE, data, 0), "the usual rate isn't news");
+        // 데이터만 느려지고 ACK는 그대로: 번갈아 보내도 한 번만.
+        let said = (0..10).filter(|i| relay.step_changed(PHONE, if i % 2 == 0 { data } else { ack }, usize::from(i % 2 == 0)));
+        assert_eq!(said.count(), 1);
+        assert!(relay.step_changed(PHONE, data, 0), "back to the usual rate");
     }
 
     fn numbered(sn: u16) -> [u8; 2] {

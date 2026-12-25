@@ -108,9 +108,9 @@ iPhone 17 Pro on a network on 153 and the T3U Nano, a 1.26 GB video reached the 
 (24.4 MB/s) instead of 173 s (7.3 MB/s), as fast as with the network on 149.
 
 With the BE6500UA, WirDrop also follows it to 36, 40, 44 and 48, which is another 80 MHz: that hop
-takes 3 ms. We switched following on and off every two seconds during one 1.26 GB transfer each
-way, with the network on 36. Receiving ran at 50 MB/s with it and 38 MB/s without. Sending ran at
-44 MB/s either way.
+takes 3 ms. With the network on 36, a 1.26 GB video reached the PC at 52 MB/s and the iPhone at
+67 MB/s, about as fast as with the network on 153. In a transfer that switched following on and
+off every two seconds, receiving ran at 50 MB/s with it and 38 MB/s without.
 
 ## Known limits
 
