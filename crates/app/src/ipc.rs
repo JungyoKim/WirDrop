@@ -42,6 +42,44 @@ pub enum Role {
     Cli,
 }
 
+/// 보낼 것.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Goods {
+    /// 파일과 폴더.
+    Files(Vec<PathBuf>),
+    /// 링크 하나: 받는 기기가 브라우저로 엽니다.
+    Link(String),
+}
+
+impl Goods {
+    /// 아직 있는 것만. 남는 것이 없으면 None.
+    pub fn present(self) -> Option<Goods> {
+        match self {
+            Goods::Files(files) => {
+                let files: Vec<PathBuf> = files.into_iter().filter(|f| f.is_file() || f.is_dir()).collect();
+                (!files.is_empty()).then_some(Goods::Files(files))
+            }
+            link => Some(link),
+        }
+    }
+
+    pub fn files(&self) -> &[PathBuf] {
+        match self {
+            Goods::Files(files) => files,
+            Goods::Link(_) => &[],
+        }
+    }
+
+    /// 로그에 쓸 말. 이름과 주소는 넣지 않습니다.
+    pub fn summary(&self) -> String {
+        match self {
+            Goods::Files(files) => format!("{} file(s)", files.len()),
+            Goods::Link(_) => "a link".into(),
+        }
+    }
+}
+
 /// 엔진이 어디까지 왔는지.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
@@ -248,7 +286,7 @@ pub enum Msg {
     Send {
         job: u64,
         target: TargetRef,
-        files: Vec<PathBuf>,
+        goods: Goods,
     },
     Cancel {
         job: u64,
@@ -385,6 +423,27 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn what_to_send_round_trips() {
+        for goods in [Goods::Files(vec!["C:\\a b.jpg".into()]), Goods::Link("https://example.com/?q=1".into())] {
+            let target = TargetRef {
+                id: None,
+                name: "iPhone".into(),
+            };
+            let line = serde_json::to_string(&Msg::Send {
+                job: 1,
+                target,
+                goods: goods.clone(),
+            })
+            .unwrap();
+            let Some(Msg::Send { goods: read, .. }) = parse(&line) else {
+                panic!("{line}")
+            };
+            assert_eq!(read, goods);
+        }
+        assert_eq!(Goods::Files(vec!["C:\\no\\such\\file".into()]).present(), None);
     }
 
     /// 탐색기 메뉴(shell 크레이트)는 serde 없이 이 꼴로 보냅니다.

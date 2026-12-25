@@ -11,21 +11,20 @@ impl Hub {
         );
     }
 
-    pub(super) fn new_job(&mut self, target: TargetRef, files: Vec<PathBuf>) {
-        let files: Vec<PathBuf> = files.into_iter().filter(|f| f.is_file() || f.is_dir()).collect();
-        if files.is_empty() {
+    pub(super) fn new_job(&mut self, target: TargetRef, goods: Goods) {
+        let Some(goods) = goods.present() else {
             self.nothing_to_send();
             return;
-        }
+        };
         let job = self.next_job;
         self.next_job += 1;
         let model = self.targets.values().find(|t| t.name == target.name).and_then(|t| t.model.clone());
         self.settings.note_recent(&target.name, model);
         self.save();
-        tracing::info!("job {job}: {} file(s) to {}", files.len(), target.name);
+        tracing::info!("job {job}: {} to {}", goods.summary(), target.name);
         let mut j = Job {
             target,
-            files,
+            goods,
             state: SendState::Queued,
             rate: Rate::default(),
             accepted: None,
@@ -35,14 +34,14 @@ impl Hub {
             self.to_engine(Msg::Send {
                 job,
                 target: j.target.clone(),
-                files: j.files.clone(),
+                goods: j.goods.clone(),
             });
             j.state = SendState::Waiting;
         } else {
             self.ensure_engine();
         }
         if let Some(c) = &self.cards {
-            c.send_state(job, &j.target.name, &j.files, &j.state, None, "");
+            c.send_state(job, &j.target.name, &j.goods, &j.state, None, "");
         }
         self.jobs.insert(job, j);
         while self.jobs.len() > 30 {
@@ -62,7 +61,7 @@ impl Hub {
                 let msg = Msg::Send {
                     job,
                     target: j.target.clone(),
-                    files: j.files.clone(),
+                    goods: j.goods.clone(),
                 };
                 self.to_engine(msg);
             }
@@ -84,14 +83,18 @@ impl Hub {
             }
             _ => {}
         }
-        let summary = if state == SendState::Delivered {
-            let bytes = if j.bytes > 0 { j.bytes } else { crate::paths::total_size(&j.files) };
+        let summary = if state == SendState::Delivered && !j.goods.files().is_empty() {
+            let bytes = if j.bytes > 0 {
+                j.bytes
+            } else {
+                crate::paths::total_size(j.goods.files())
+            };
             rate::summary(bytes, j.accepted.map(|t| t.elapsed()).unwrap_or_default())
         } else {
             String::new()
         };
         if let Some(c) = &self.cards {
-            c.send_state(job, &j.target.name, &j.files, &state, speed, &summary);
+            c.send_state(job, &j.target.name, &j.goods, &state, speed, &summary);
         }
         let ended = match &state {
             SendState::Failed { reason } => Some((
@@ -102,6 +105,9 @@ impl Hub {
             SendState::Declined => Some((tf!("{}에서 거절했습니다", "{} declined", j.target.name), String::new(), false)),
             _ => None,
         };
+        if matches!(state, SendState::Delivered | SendState::Declined | SendState::Cancelled) {
+            crate::clipboard::forget(&j.goods);
+        }
         j.state = state;
         if let Some((title, why, retry)) = ended {
             let again = format!("again:{job}");
@@ -117,25 +123,26 @@ impl Hub {
         self.push();
     }
 
-    /// 끝난 작업의 파일을 같은 기기로 다시 보냅니다 (실패 카드의 버튼). 그새 사라진 파일은 빼고
+    /// 끝난 작업의 것을 같은 기기로 다시 보냅니다 (실패 카드의 버튼). 그새 사라진 파일은 빼고
     /// 보냅니다 ([Hub::new_job]).
     pub(super) fn send_again(&mut self, job: u64) {
         let Some(j) = self.jobs.get(&job).filter(|j| j.state.is_final()) else {
             return;
         };
-        let (target, files) = (j.target.clone(), j.files.clone());
+        let (target, goods) = (j.target.clone(), j.goods.clone());
         // 한 번 누르면 끝입니다: 카드도 새 작업의 것으로 바뀝니다.
         self.jobs.remove(&job);
         if let Some(c) = &self.cards {
             c.remove(&format!("send-{job}"));
         }
-        self.new_job(target, files);
+        self.new_job(target, goods);
     }
 
     pub(super) fn cancel(&mut self, job: u64) {
         let Some(j) = self.jobs.get_mut(&job) else { return };
         if j.state == SendState::Queued || self.engine.is_none() {
             j.state = SendState::Cancelled;
+            crate::clipboard::forget(&j.goods);
             if let Some(c) = &self.cards {
                 c.remove(&format!("send-{job}"));
             }
@@ -172,22 +179,47 @@ impl Hub {
         list
     }
 
-    /// 아직 기기를 고르지 않은 보낼 파일: 찾기를 시작하고 마우스 자리에 기기 메뉴를 엽니다.
+    /// 아직 기기를 고르지 않은 보낼 것: 찾기를 시작하고 마우스 자리에 기기 메뉴를 엽니다.
     /// 메뉴에는 주변 기기가 오가는 대로 뜨고, 하나를 고르면 보냅니다.
-    pub(super) fn share(&mut self, files: Vec<PathBuf>) {
+    pub(super) fn share(&mut self, goods: Goods) {
         // 디스크에 없는 폴더(홈)의 빈 곳에서 고른 탐색기 AirDrop은 아무것도 넘기지 않습니다: 그때는
         // 보낼 파일을 묻습니다. 디스크에 있는 폴더면 그 폴더를 통째로 넘깁니다.
-        if files.is_empty() {
+        if goods == Goods::Files(Vec::new()) {
             self.choose(None);
             return;
         }
-        let files: Vec<PathBuf> = files.into_iter().filter(|f| f.is_file() || f.is_dir()).collect();
-        if files.is_empty() {
+        let Some(goods) = goods.present() else {
             self.nothing_to_send();
             return;
-        }
+        };
         self.wake();
-        self.ui.share(files);
+        self.ui.share(goods);
+    }
+
+    /// 클립보드에 있는 것을 읽습니다 (그림을 파일로 만드는 동안 메뉴와 카드가 멈추지 않게 따로
+    /// 스레드에서). 찾기는 지금 시작하므로 기기 메뉴가 열릴 때쯤 기기가 들어와 있습니다.
+    pub(super) fn read_clipboard(&mut self) {
+        self.wake();
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let _ = events.send(HubEvent::Clipboard(crate::clipboard::read()));
+        });
+    }
+
+    pub(super) fn send_clipboard(&mut self, read: io::Result<Option<Goods>>) {
+        let why = match read {
+            Ok(Some(goods)) => return self.share(goods),
+            Ok(None) => t!(
+                "파일, 링크, 그림, 글자를 복사한 뒤 다시 골라 주세요.",
+                "Copy a file, a link, a picture or some text first."
+            )
+            .to_string(),
+            Err(e) => {
+                tracing::warn!("reading the clipboard: {e}");
+                e.to_string()
+            }
+        };
+        self.notify("send", t!("클립보드에 보낼 것이 없습니다", "Nothing on the clipboard to send"), &why, &[]);
     }
 
     /// 보낼 파일을 Windows 파일 대화상자로 folder에서 묻고 (따로 스레드에서), 그다음 마우스 자리에
@@ -203,7 +235,7 @@ impl Hub {
                 folder.as_deref(),
             );
             if !files.is_empty() {
-                let _ = events.send(HubEvent::Menu(MenuCmd::SendHere(files)));
+                let _ = events.send(HubEvent::Menu(MenuCmd::SendHere(Goods::Files(files))));
             }
         });
     }

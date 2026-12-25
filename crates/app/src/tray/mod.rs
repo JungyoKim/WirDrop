@@ -31,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCSTR, PCWSTR, w};
 
-use crate::ipc::{Conn, Msg, Role, TargetRef};
+use crate::ipc::{Conn, Goods, Msg, Role, TargetRef};
 use hub::{HubEvent, MenuCmd};
 use view::{Change, Device, Snapshot};
 
@@ -58,7 +58,7 @@ pub struct UiHandle {
 }
 
 /// 기기 메뉴에 넘길 파일: 허브에서 창 스레드로.
-type ShareRequest = Arc<Mutex<Option<Vec<std::path::PathBuf>>>>;
+type ShareRequest = Arc<Mutex<Option<Goods>>>;
 
 /// 아이콘에 혼자 여는 메뉴 (아일랜드가 없을 때 받기 요청의 질문이나 일어난 일)와 머무는 시간:
 /// 허브에서 창 스레드로.
@@ -89,8 +89,8 @@ impl UiHandle {
 
     /// 파일을 보낼 기기 메뉴를 마우스 자리에 엽니다 (AirDrop을 고른 탐색기 메뉴는 닫혔으니 어느
     /// 기기든 조금만 움직이면 됩니다): 주변 기기들이 오가는 대로 바뀝니다.
-    pub fn share(&self, files: Vec<std::path::PathBuf>) {
-        *self.share.lock().unwrap() = Some(files);
+    pub fn share(&self, goods: Goods) {
+        *self.share.lock().unwrap() = Some(goods);
         // SAFETY: 위와 같음.
         let _ = unsafe { PostMessageW(Some(HWND(self.hwnd as _)), WM_SHARE, WPARAM(0), LPARAM(0)) };
     }
@@ -117,7 +117,7 @@ const WM_QUIT_APP: u32 = WM_APP + 3;
 /// Fluent 메뉴 항목을 골랐습니다: 키는 Ctx::picks에 있습니다.
 const WM_MENU_PICK: u32 = WM_APP + 4;
 const WM_SHOW_MENU: u32 = WM_APP + 5;
-/// 공유할 파일: 요청은 Ctx::share_request에 있습니다.
+/// 보낼 것: 요청은 Ctx::share_request에 있습니다.
 const WM_SHARE: u32 = WM_APP + 6;
 /// 아이콘에 혼자 열 메뉴: 항목은 Ctx::notice_request에 있습니다.
 const WM_NOTICE: u32 = WM_APP + 8;
@@ -156,9 +156,9 @@ struct Ctx {
     share_tag: u64,
 }
 
-/// 기기 메뉴: 보낼 파일, 그리고 키의 번호로 가리키는 기기들.
+/// 기기 메뉴: 보낼 것, 그리고 키의 번호로 가리키는 기기들.
 struct Share {
-    files: Vec<std::path::PathBuf>,
+    goods: Goods,
     devices: Vec<Device>,
     /// 그 밖에 보여 줄 것: 준비되지 않았을 때의 상태 줄.
     note: String,
@@ -272,7 +272,7 @@ pub fn main(args: &[String]) -> io::Result<()> {
         notice: notice_request,
     };
     if let Some(files) = pick {
-        let _ = tx.send(HubEvent::Menu(MenuCmd::SendHere(files)));
+        let _ = tx.send(HubEvent::Menu(MenuCmd::SendHere(Goods::Files(files))));
     }
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -433,7 +433,7 @@ fn on_pick() {
             let chosen = CTX.with_borrow_mut(|c| {
                 let share = c.as_mut()?.share.take()?;
                 let id = share.devices.iter().find(|d| d.name == name).and_then(|d| d.id.clone());
-                Some(MenuCmd::SendTo(TargetRef { id, name: name.into() }, share.files))
+                Some(MenuCmd::SendTo(TargetRef { id, name: name.into() }, share.goods))
             });
             if let Some(cmd) = chosen {
                 send(HubEvent::Menu(cmd));
@@ -497,7 +497,7 @@ fn show_notice(hwnd: HWND) {
         let c = c.as_mut()?;
         let (entries, stay) = c.notice_request.lock().unwrap().take()?;
         let menu = c.menu.clone()?;
-        c.share = None;
+        unshare(c);
         c.shown = c.view.lock().unwrap().clone();
         // 태그는 기기 메뉴의 것과 함께 세어 서로 헷갈리지 않습니다.
         c.share_tag += 1;
@@ -629,7 +629,7 @@ fn show_menu(hwnd: HWND, x: i32, y: i32) {
     let fluent = CTX.with_borrow_mut(|c| {
         let c = c.as_mut()?;
         // 트레이 메뉴가 기기 메뉴 자리를 차지합니다.
-        c.share = None;
+        unshare(c);
         let menu = c.menu.clone()?;
         c.shown = c.view.lock().unwrap().clone();
         Some(menu.show(x, y, menu::entries(&c.shown)))
@@ -684,10 +684,10 @@ fn show_menu(hwnd: HWND, x: i32, y: i32) {
 
 /// 허브가 요청한 기기 메뉴를 엽니다 (UiHandle::share).
 fn open_share() {
-    let Some((menu, files, view)) = CTX.with_borrow(|c| {
+    let Some((menu, goods, view)) = CTX.with_borrow(|c| {
         let c = c.as_ref()?;
-        let files = c.share_request.lock().unwrap().take()?;
-        Some((c.menu.clone(), files, c.view.lock().unwrap().clone()))
+        let goods = c.share_request.lock().unwrap().take()?;
+        Some((c.menu.clone(), goods, c.view.lock().unwrap().clone()))
     }) else {
         return;
     };
@@ -696,12 +696,13 @@ fn open_share() {
         tracing::warn!("no Fluent menu for the device list");
         return;
     };
-    let (entries, devices, note) = menu::share_entries(&view, &files);
+    let (entries, devices, note) = menu::share_entries(&view, &goods);
     let tag = CTX.with_borrow_mut(|c| {
         let c = c.as_mut()?;
+        unshare(c);
         c.share_tag += 1;
         c.share = Some(Share {
-            files,
+            goods,
             devices,
             note,
             tag: c.share_tag,
@@ -713,13 +714,20 @@ fn open_share() {
     menu.show_centred(x, y, entries, tag);
 }
 
+/// 다른 메뉴가 기기 메뉴 자리를 차지합니다: 기기를 고르지 않은 것은 보내지 않습니다.
+fn unshare(c: &mut Ctx) {
+    if let Some(share) = c.share.take() {
+        crate::clipboard::forget(&share.goods);
+    }
+}
+
 /// 열린 기기 메뉴에 지금 있는 기기를, 바뀌었으면 넣습니다.
 fn refresh_share() {
     let update = CTX.with_borrow_mut(|c| {
         let c = c.as_mut()?;
         let view = c.view.lock().unwrap().clone();
         let share = c.share.as_mut()?;
-        let (entries, devices, note) = menu::share_entries(&view, &share.files);
+        let (entries, devices, note) = menu::share_entries(&view, &share.goods);
         if devices == share.devices && note == share.note {
             return None;
         }

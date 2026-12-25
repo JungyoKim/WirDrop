@@ -24,7 +24,7 @@ use super::rate::{self, Rate};
 use super::text;
 use super::view::{AppleAccount, AppleId, AskLine, Change, Device, JobLine, Snapshot};
 use crate::elevate;
-use crate::ipc::{self, Conn, EngineConfig, IncomingInfo, Msg, Phase, Role, SendState, TargetInfo, TargetRef};
+use crate::ipc::{self, Conn, EngineConfig, Goods, IncomingInfo, Msg, Phase, Role, SendState, TargetInfo, TargetRef};
 use crate::settings::{Rule, Settings};
 use receive::open_files;
 
@@ -51,15 +51,19 @@ pub enum HubEvent {
     UpdateChecked(io::Result<Option<crate::update::Manifest>>),
     /// 서비스의 업데이트 실행이 끝난 방식 (service::update).
     Updated(io::Result<u32>),
+    /// 보내려고 읽은 클립보드. 보낼 것이 없으면 None.
+    Clipboard(io::Result<Option<Goods>>),
     /// 모은 로그의 압축 파일, 또는 못 모은 까닭.
     LogsGathered(Result<PathBuf, String>),
 }
 
 pub enum MenuCmd {
-    /// 보낼 파일. 기기는 마우스 자리의 기기 메뉴에서 고릅니다.
-    SendHere(Vec<PathBuf>),
-    /// 메뉴에서 고른 기기로 보낼 파일.
-    SendTo(TargetRef, Vec<PathBuf>),
+    /// 보낼 것. 기기는 마우스 자리의 기기 메뉴에서 고릅니다.
+    SendHere(Goods),
+    /// 메뉴에서 고른 기기로 보낼 것.
+    SendTo(TargetRef, Goods),
+    /// 클립보드에 있는 것을 보냅니다. 기기는 위처럼 고릅니다.
+    SendClipboard,
     Change(Change),
     /// 이 폴더의 Apple ID에 다시, 또는 None이면 하나 더 로그인합니다.
     SignIn(Option<PathBuf>),
@@ -86,7 +90,7 @@ struct Client {
 
 struct Job {
     target: TargetRef,
-    files: Vec<PathBuf>,
+    goods: Goods,
     state: SendState,
     rate: Rate,
     /// 받는 기기가 수락한 때와 올리는 크기.
@@ -221,6 +225,7 @@ pub async fn run(events: UnboundedSender<HubEvent>, mut rx: UnboundedReceiver<Hu
     let menu_installed = elevate::menu_installed();
     // 켜 둔 채 부팅하면 BE6500UA는 가상 CD로 떠 있습니다 (꺼내면 USB 변화로 다시 봅니다).
     crate::driver::eject_driver_cd();
+    crate::clipboard::forget_all();
     let mut hub = Hub {
         events: events.clone(),
         ui,
@@ -385,6 +390,7 @@ impl Hub {
                 }
             }
             HubEvent::Updated(result) => self.updated(result),
+            HubEvent::Clipboard(read) => self.send_clipboard(read),
             HubEvent::LogsGathered(done) => self.logs_gathered(done),
             HubEvent::DevicesChanged => {
                 // USB 변화는 몰려서 옵니다: 잠깐 멎은 뒤에 봅니다.
@@ -596,7 +602,7 @@ impl Hub {
             Msg::SendUpdate { job, state } if from_engine => self.job_update(job, state),
             Msg::Wake => self.wake(),
             Msg::Pick { files } => {
-                self.share(files);
+                self.share(Goods::Files(files));
                 self.send_to(id, Msg::Ok);
             }
             Msg::OpenSettings => {
@@ -704,8 +710,9 @@ impl Hub {
 
     fn menu(&mut self, cmd: MenuCmd) {
         match cmd {
-            MenuCmd::SendHere(files) => self.share(files),
-            MenuCmd::SendTo(target, files) => self.new_job(target, files),
+            MenuCmd::SendHere(goods) => self.share(goods),
+            MenuCmd::SendTo(target, goods) => self.new_job(target, goods),
+            MenuCmd::SendClipboard => self.read_clipboard(),
             MenuCmd::Change(change) => self.change(change),
             MenuCmd::SignIn(root) => self.sign_in(root),
             MenuCmd::AskSignOut(root, label) => {

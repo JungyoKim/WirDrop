@@ -99,6 +99,7 @@ fn tray() -> Vec<Entry> {
     vec![
         Entry::label(t("준비됨 · MY-PC", "Ready · MY-PC")).glyph(READY).handle(),
         Entry::separator(),
+        Entry::item("send-clipboard", t("클립보드 보내기", "Send clipboard")).glyph('\u{E77F}'),
         Entry::sub(t("받기", "Receive"), receive).glyph(RECEIVE),
         Entry::item("open-dir", t("폴더", "Folder")).glyph(FOLDER),
         Entry::item("save-dir", downloads).glyph(SAVE),

@@ -16,7 +16,7 @@ use wirdrop::owly_airdrop::proto::apple_id::{self, Relation};
 use wirdrop::owly_awdl::MacAddr;
 use wirdrop::{Account, Discovered, Discovery, FirewallRules, Identity, Link, LinkConfig, Profile, Receiving, Seat, State, Target, rights};
 
-use crate::ipc::{Conn, EngineConfig, FileInfo, IncomingInfo, Msg, Phase, Role, SendState, TargetInfo, TargetRef};
+use crate::ipc::{Conn, EngineConfig, FileInfo, Goods, IncomingInfo, Msg, Phase, Role, SendState, TargetInfo, TargetRef};
 
 type Pipe = Conn<NamedPipeClient>;
 
@@ -166,7 +166,7 @@ async fn status(pipe: &mut Pipe, phase: Phase, detail: &str) -> io::Result<()> {
 struct Pending {
     job: u64,
     target: TargetRef,
-    files: Vec<PathBuf>,
+    goods: Goods,
     deadline: Instant,
 }
 
@@ -427,14 +427,14 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
                         browse_until = browse_until.max(now + Duration::from_secs(secs));
                         wake(&mut discovery, &link, &members).await?;
                     }
-                    Msg::Send { job, target, files } => {
+                    Msg::Send { job, target, goods } => {
                         let now = Instant::now();
                         if browse_until <= now {
                             quiet_since = now;
                         }
                         browse_until = browse_until.max(now + BROWSE_FOR);
                         wake(&mut discovery, &link, &members).await?;
-                        let p = Pending { job, target, files, deadline: Instant::now() + FIND_FOR };
+                        let p = Pending { job, target, goods, deadline: Instant::now() + FIND_FOR };
                         match find(&targets, &p.target) {
                             Some(t) => start_send(discovery.as_ref(), t, p, &updates_tx, &mut running, &targets),
                             None => {
@@ -792,15 +792,18 @@ fn start_send(
     let updates = updates.clone();
     let targets = targets.clone();
     tracing::info!(
-        "sending {} file(s) to {} ({}) as account {}",
-        p.files.len(),
+        "sending {} to {} ({}) as account {}",
+        p.goods.summary(),
         target.name,
         target.addr,
         target.via
     );
     let task = tokio::spawn(async move {
         let asked = Instant::now();
-        let payload = Payload::Files(p.files);
+        let payload = match p.goods {
+            Goods::Files(files) => Payload::Files(files),
+            Goods::Link(url) => Payload::Urls(vec![url]),
+        };
         let wanted = TargetRef {
             id: Some(target.service.instance.clone()),
             name: target.name.clone(),

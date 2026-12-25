@@ -8,8 +8,8 @@ use wirdrop_island::{Button, Card, Glyph, Handle, Island, Kind, Position, Progre
 
 use super::hub::HubEvent;
 use super::rate;
-use super::text::{describe, file_line, names, reason_text, wants_to_share, worth_retrying};
-use crate::ipc::{IncomingInfo, SendState};
+use super::text::{describe, file_line, goods_line, names, reason_text, wants_to_share, worth_retrying};
+use crate::ipc::{Goods, IncomingInfo, SendState};
 
 pub struct Cards {
     island: Island,
@@ -254,12 +254,12 @@ impl Cards {
 
     /// 보내기 카드 (send-{job}): 상태가 바뀔 때마다 같은 카드가 바뀝니다. speed는 진행 중에,
     /// summary는 다 보냈을 때 씁니다. 취소하면 카드를 내립니다.
-    pub fn send_state(&self, job: u64, target: &str, files: &[PathBuf], state: &SendState, speed: Option<f64>, summary: &str) {
+    pub fn send_state(&self, job: u64, target: &str, goods: &Goods, state: &SendState, speed: Option<f64>, summary: &str) {
         if *state == SendState::Cancelled {
             self.remove(&format!("send-{job}"));
             return;
         }
-        self.show(send_card(job, target, files, state, speed, summary));
+        self.show(send_card(job, target, goods, state, speed, summary));
     }
 }
 
@@ -273,7 +273,7 @@ fn button_row(buttons: &[(&str, &str)]) -> Vec<Button> {
 }
 
 /// 보내기의 상태별 카드.
-fn send_card(job: u64, target: &str, files: &[PathBuf], state: &SendState, speed: Option<f64>, summary: &str) -> Card {
+fn send_card(job: u64, target: &str, goods: &Goods, state: &SendState, speed: Option<f64>, summary: &str) -> Card {
     let going = tf!("{target}에 보내는 중", "Sending to {target}");
     let waiting = |brief: &str, status: &str| {
         (
@@ -330,7 +330,7 @@ fn send_card(job: u64, target: &str, files: &[PathBuf], state: &SendState, speed
         ),
         SendState::Cancelled => (Kind::Info, Glyph::Info, Tint::Gray, String::new(), String::new(), String::new(), None),
     };
-    let picture = files.first().filter(|f| thumbnailable(f)).cloned();
+    let picture = goods.files().first().filter(|f| thumbnailable(f)).cloned();
     let buttons = match state {
         SendState::Failed { reason } if worth_retrying(reason) => {
             vec![Button::new(t!("다시 보내기", "Send Again"), &format!("again:{job}"), true)]
@@ -346,7 +346,7 @@ fn send_card(job: u64, target: &str, files: &[PathBuf], state: &SendState, speed
         tint,
         picture,
         title,
-        detail: file_line(files),
+        detail: goods_line(goods),
         status,
         brief,
         progress,

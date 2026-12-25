@@ -1,7 +1,7 @@
 //! 카드와 메뉴에 쓰는 문구: 받을 것의 요약, 조사, 끊긴 까닭.
 use std::path::PathBuf;
 
-use crate::ipc::FileInfo;
+use crate::ipc::{FileInfo, Goods};
 
 /// "사진 3장", "동영상 1개", "사진·동영상 2개", "파일 2개", "링크 1개" (영어: "3 photos", ...).
 pub fn describe(files: &[FileInfo]) -> String {
@@ -63,6 +63,22 @@ pub fn file_line(files: &[PathBuf]) -> String {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     if files.len() > 1 { and_more(&name, files.len() - 1) } else { name }
+}
+
+/// 보내는 것 한 줄: 파일 이름, 또는 링크.
+pub fn goods_line(goods: &Goods) -> String {
+    match goods {
+        Goods::Files(files) => file_line(files),
+        Goods::Link(url) => url.clone(),
+    }
+}
+
+/// 링크의 사이트 이름: "https://www.example.com/a?b" -> "example.com".
+pub fn site(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    host.strip_prefix("www.").unwrap_or(host)
 }
 
 fn and_more(first: &str, more: usize) -> String {
@@ -159,6 +175,12 @@ mod tests {
         assert!(worth_retrying(crate::ipc::NOT_FOUND));
         assert!(!worth_retrying("D:\\a\\b.txt has a name too long for the receiver"));
         assert!(!worth_retrying("D:\\a.zip is too large for an archive"));
+    }
+
+    #[test]
+    fn a_links_site() {
+        assert_eq!(site("https://www.example.com/a/b?c#d"), "example.com");
+        assert_eq!(site("http://me@naver.com:8080?q=1"), "naver.com:8080");
     }
 
     #[test]

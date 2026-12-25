@@ -1,12 +1,12 @@
 //! 트레이 아이콘의 메뉴: WirDrop의 설정과 동작을 모두 담은 Windows 11 메뉴 하나. 아이콘에서 열리고
 //! (wirdrop-menu 참고) 자체 창은 없습니다.
-use std::path::PathBuf;
 
 use wirdrop_menu::Entry;
 
 use super::TrayView;
 use super::hub::MenuCmd;
 use super::view::{Change, Device, Snapshot};
+use crate::ipc::Goods;
 use crate::settings::{MODELS, Rule};
 use crate::win::Pick;
 
@@ -35,6 +35,7 @@ const CHECK: char = '\u{E73E}';
 const ALWAYS: char = '\u{E8FB}';
 const CANCEL: char = '\u{E711}';
 const UPDATE: char = '\u{E777}';
+const CLIPBOARD: char = '\u{E77F}';
 const LOGS: char = '\u{F0E3}';
 
 /// 메뉴에 뜨는 허브 알림([notice_entries])의 앞 아이콘.
@@ -63,6 +64,9 @@ pub fn entries(view: &TrayView) -> Vec<Entry> {
     items.extend(transfer_items(s));
     items.extend([
         Entry::separator(),
+        Entry::item("send-clipboard", t!("클립보드 보내기", "Send clipboard"))
+            .glyph(CLIPBOARD)
+            .enabled(crate::clipboard::has_something()),
         Entry::sub(t!("받기", "Receive"), receive_items(s)).glyph(RECEIVE),
         Entry::item("open-dir", t!("폴더", "Folder")).glyph(FOLDER),
         Entry::item("save-dir", s.settings.save_dir.display().to_string()).glyph(SAVE),
@@ -170,8 +174,9 @@ pub fn notice_entries(glyph: char, title: &str, detail: &str, buttons: &[(&str, 
 
 /// 파일을 보낼 기기 메뉴: 지금 주변에 있는 기기만 담고, 트레이가 오가는 대로 바꿉니다 (키
 /// "share:<기기 이름>"). 바꿀 때를 알도록 기기와 그 밖에 보여 주는 말도 돌려줍니다.
-pub fn share_entries(view: &TrayView, files: &[PathBuf]) -> (Vec<Entry>, Vec<Device>, String) {
-    let what = match files {
+pub fn share_entries(view: &TrayView, goods: &Goods) -> (Vec<Entry>, Vec<Device>, String) {
+    let what = match goods.files() {
+        [] => tf!("링크 · {}", "Link · {}", super::text::site(&super::text::goods_line(goods))),
         [one] => one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         many if many.iter().any(|f| f.is_dir()) => tf!("항목 {}개", "{} items", many.len()),
         many => tf!("파일 {}개", "{} files", many.len()),
@@ -388,6 +393,7 @@ pub fn pick(key: &str, view: &TrayView) -> Option<Picked> {
         "restart" => MenuCmd::Reconnect,
         "update" => MenuCmd::UpdateNow,
         "logs" => MenuCmd::GatherLogs,
+        "send-clipboard" => MenuCmd::SendClipboard,
         "exit" => MenuCmd::Exit,
         "press" => MenuCmd::Press(rest.to_string()),
         _ => return None,

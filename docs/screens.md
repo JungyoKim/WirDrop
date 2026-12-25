@@ -42,6 +42,10 @@ Sign-in asks for the Apple ID, the password and, if needed, a verification code,
 
 ### The tray menu
 
+**Send clipboard** sends what you copied last: files as they are, a web address as a link that opens
+in the browser, other text as a .txt file and a picture as a .png file. It then asks for the device
+like File Explorer's AirDrop does.
+
 Receive sets who can send to this PC (Off, Contacts only, Everyone) and how known devices are
 treated. Below it are the folder for received files, this PC's AirDrop name and the Mac it shows
 as on an iPhone, your Apple IDs, and where the island appears. **Gather logs** puts a ZIP on your

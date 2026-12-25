@@ -7,6 +7,10 @@
 //!
 //! 올리려면 주인 창이 있어야 합니다: NULL로 열면 EmptyClipboard가 주인을 비우고 그 뒤
 //! SetClipboardData가 실패합니다 (OpenClipboard 문서). 그래서 트레이 창을 주인으로 씁니다.
+//!
+//! 거꾸로 클립보드에 있는 것을 보내는 쪽은 [read]입니다.
+mod read;
+
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -21,6 +25,8 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoIncr
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::core::{HSTRING, w};
+
+pub use read::{forget, forget_all, has_something, read};
 
 /// 붙여 넣을 수 있는 꼴 (winuser.h).
 const CF_DIB: u32 = 8;
@@ -155,6 +161,12 @@ fn utf16(text: &str) -> Vec<u8> {
     bytes
 }
 
+/// PNG 파일 그대로인 꼴 (브라우저와 Office가 쓰는 "PNG").
+fn png_format() -> u32 {
+    // SAFETY: 상수 이름으로 꼴 하나를 등록합니다. 이미 있으면 그 번호를 받습니다.
+    unsafe { RegisterClipboardFormatW(w!("PNG")) }
+}
+
 fn is_picture(path: &Path) -> bool {
     path.extension().is_some_and(|e| PICTURES.iter().any(|p| e.eq_ignore_ascii_case(p))) && path.is_file()
 }
@@ -166,8 +178,7 @@ fn picture(path: &Path) -> Vec<(u32, Vec<u8>)> {
         && std::fs::metadata(path).is_ok_and(|m| m.len() <= MAX_PNG)
         && let Ok(bytes) = std::fs::read(path)
     {
-        // SAFETY: 상수 이름으로 꼴 하나를 등록합니다 (브라우저와 Office가 쓰는 "PNG").
-        let png = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+        let png = png_format();
         if png != 0 {
             items.push((png, bytes));
         }

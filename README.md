@@ -32,7 +32,8 @@ into a chat or a document.
 <td>
 <h3>Send from File Explorer</h3>
 Right-click files or a folder, choose <b>AirDrop</b>, and pick an iPhone or iPad. Devices come and
-go in the list as they're found.
+go in the list as they're found. A link, a picture or text you've copied goes from the tray menu:
+<b>Send clipboard</b>.
 </td>
 <td><img src="assets/screenshots/en/send.png" alt="AirDrop in File Explorer's menu, then the device list"></td>
 </tr>
