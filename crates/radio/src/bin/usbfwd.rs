@@ -1308,16 +1308,17 @@ impl Relay {
         let moves = g(&s.moves);
         if let Some(avg) = g(&s.move_us).checked_div(moves) {
             log!(
-                "primary channel moves {moves} (avg {avg} us, max {} us, failed {}) | data to us off channel {} {}",
+                "primary channel moves {moves} (avg {avg} us, max {} us, failed {})",
                 g(&s.move_max_us),
-                g(&s.move_fail),
-                self.home,
-                g(&s.rx_to_us_moved)
+                g(&s.move_fail)
             );
         }
         let hops = g(&s.hops);
         if let Some(avg) = g(&s.hop_us).checked_div(hops) {
             log!("hops to and from the other 80 MHz {hops} (avg {avg} us, max {} us)", g(&s.hop_max_us));
+        }
+        if moves + hops > 0 {
+            log!("data to us off channel {} {}", self.home, g(&s.rx_to_us_moved));
         }
         if self.reorder_ms > 0 {
             log!(
