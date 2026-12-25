@@ -307,7 +307,9 @@ pub fn collect(settings: &Settings, about: &str) -> io::Result<PathBuf> {
     Ok(out)
 }
 
-/// dir의 파일들을 to의 새 압축 파일로. Windows에 있는 tar가 확장자를 보고 ZIP으로 만듭니다.
+/// dir의 파일들을 to의 새 압축 파일로. Windows에 있는 tar가 만듭니다. tar는 시스템 언어의 코드
+/// 페이지에 없는 글자가 든 경로를 못 열므로 (영어 Windows의 한글 사용자 이름) 경로를 넘기지 않습니다:
+/// dir에서 돌고, 여기서 연 파일로 내보냅니다.
 fn pack(dir: &Path, to: &Path) -> io::Result<PathBuf> {
     let name = |i: u32| {
         if i == 1 {
@@ -321,18 +323,18 @@ fn pack(dir: &Path, to: &Path) -> io::Result<PathBuf> {
         .find(|p| !p.exists())
         .ok_or_else(|| io::Error::other(format!("{} is full of logs", to.display())))?;
     let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    let status = crate::win::hidden(&system.join(r"System32\tar.exe").display().to_string())
-        .args(["-a", "-c", "-f"])
-        .arg(&out)
-        .arg("-C")
-        .arg(dir)
-        .arg(".")
-        .status()?;
-    if !status.success() {
-        let _ = fs::remove_file(&out);
-        return Err(io::Error::other(format!("tar ended with {status}")));
-    }
-    Ok(out)
+    let done = crate::win::hidden(&system.join(r"System32\tar.exe").display().to_string())
+        .args(["--format=zip", "-c", "-f", "-", "."])
+        .current_dir(dir)
+        .stdout(fs::File::create(&out)?)
+        .status();
+    let why = match done {
+        Ok(status) if status.success() => return Ok(out),
+        Ok(status) => format!("tar ended with {status}"),
+        Err(e) => format!("tar didn't start: {e}"),
+    };
+    let _ = fs::remove_file(&out);
+    Err(io::Error::other(why))
 }
 
 #[cfg(test)]
@@ -439,14 +441,16 @@ mod tests {
         );
     }
 
-    /// 두 번째는 첫 번째를 덮지 않고, 안에는 준 파일이 있습니다 (폴더에 한글과 빈칸이 있어도).
+    /// 두 번째는 첫 번째를 덮지 않고, 안에는 준 파일이 있습니다. 폴더 이름에 Windows의 시스템 언어에
+    /// 없는 글자가 있어도 됩니다: 이 이름을 다 담는 코드 페이지는 없습니다.
     #[test]
     fn packs_a_new_zip_each_time() {
-        let (work, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        fs::write(work.path().join("about.txt"), "hello").unwrap();
-        let to = to.path().join("바탕 화면");
+        let base = tempfile::tempdir().unwrap();
+        let (work, to) = (base.path().join("홍길동 é"), base.path().join("바탕 화면 ไทย é"));
+        fs::create_dir(&work).unwrap();
         fs::create_dir(&to).unwrap();
-        let (a, b) = (pack(work.path(), &to).unwrap(), pack(work.path(), &to).unwrap());
+        fs::write(work.join("about.txt"), "hello").unwrap();
+        let (a, b) = (pack(&work, &to).unwrap(), pack(&work, &to).unwrap());
         assert_eq!((a, b.clone()), (to.join("WirDrop-logs.zip"), to.join("WirDrop-logs-2.zip")));
         let zip = fs::read(b).unwrap();
         assert!(zip.starts_with(b"PK\x03\x04"), "not a ZIP");
