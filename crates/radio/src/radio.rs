@@ -80,6 +80,8 @@ pub struct Config {
     pub country: Option<[u8; 2]>,
     /// RTL8912AU: USB 전송 하나에 담는 프레임 한도 ([rtl8922a::Rtl8922a::send_many]).
     pub usb_tx_agg: rtl8922a::TxAgg,
+    /// RTL8912AU: 이 채널의 묶음으로도 빠르게 오갈 수 있게 켤 때 준비합니다 ([Radio::tune]).
+    pub far: Option<u8>,
 }
 
 impl Default for Config {
@@ -97,6 +99,7 @@ impl Default for Config {
             ampdu_density: 6,
             country: None,
             usb_tx_agg: rtl8922a::TxAgg::new(16, 20 << 10),
+            far: None,
         }
     }
 }
@@ -255,6 +258,10 @@ pub struct Radio {
     pub cfg: Config,
     /// RTL8922A: 우리에게 보내는 상대들의 MACID와 받는 쪽 Block Ack 합의.
     peers: Mutex<Peers>,
+    /// 다른 묶음으로 빠르게 옮기는 데 필요한 값과, 지금 그 묶음에 있는지 ([Config::far]). 옮기다
+    /// 실패하면 None: 어느 쪽도 아닙니다.
+    hop: Option<rtl8922a::Hop>,
+    away: Mutex<Option<bool>>,
 }
 
 /// RTL8922A가 MACID를 주는 상대 수 (MACID 1..=PEER_SLOTS).
@@ -313,6 +320,8 @@ impl Radio {
             chip: Chip::Rtw88(chip),
             cfg,
             peers: Mutex::default(),
+            hop: None,
+            away: Mutex::new(Some(false)),
         };
         radio.configure_rtw88()?;
         tracing::info!("radio up at {} ms", t.elapsed().as_millis());
@@ -352,10 +361,31 @@ impl Radio {
             chan.center,
             t.elapsed().as_millis()
         );
+        let hop = cfg.far.and_then(|far| {
+            let t = Instant::now();
+            let far = rtl8922a::Chan::around(far, rtw89_bw(cfg.bw_mhz));
+            match chip.prepare_hop(&chan, &far) {
+                Ok((hop, _)) => {
+                    let (back, out) = hop.writes();
+                    tracing::info!(
+                        "ready to hop to channel {} ({out} registers there, {back} back) after {} ms",
+                        far.primary,
+                        t.elapsed().as_millis()
+                    );
+                    Some(hop)
+                }
+                Err(e) => {
+                    tracing::warn!("no hopping to channel {}: {e}", far.primary);
+                    None
+                }
+            }
+        });
         Ok(Radio {
             chip: Chip::Rtw89(Box::new(chip)),
             cfg,
             peers: Mutex::default(),
+            hop,
+            away: Mutex::new(Some(false)),
         })
     }
 
@@ -441,9 +471,19 @@ impl Radio {
         Channel::new(self.cfg.channel, self.cfg.bw_mhz).bw
     }
 
-    /// 처음 채널과 같은 묶음(중심과 폭) 안의 주 채널 primary로 옮깁니다: 레지스터 몇 개만 바뀝니다
-    /// (AWDL 상대의 슬롯을 따라갈 때). 묶음 밖의 채널은 거절합니다.
-    pub fn set_primary(&self, primary: u8) -> io::Result<()> {
+    /// [Config::far]의 묶음으로도 옮길 수 있는지.
+    pub fn can_hop(&self) -> bool {
+        self.hop.is_some()
+    }
+
+    pub fn hop(&self) -> Option<&rtl8922a::Hop> {
+        self.hop.as_ref()
+    }
+
+    /// 주 채널 primary로 옮깁니다 (AWDL 상대의 슬롯을 따라갈 때). 처음 채널과 같은 묶음(중심과 폭) 안이면
+    /// 레지스터 몇 개만 바뀌고, [Config::far]의 묶음이면 몇 ms가 걸립니다 ([rtl8922a::Hop]). 그 밖의
+    /// 채널은 거절합니다. 묶음을 옮겼으면 true.
+    pub fn tune(&self, primary: u8) -> io::Result<bool> {
         let outside = || {
             err(format!(
                 "channel {primary} is outside channel {}'s {} MHz",
@@ -456,15 +496,27 @@ impl Radio {
                 if to.center != home.center || to.bw != home.bw {
                     return Err(outside());
                 }
-                c.set_primary(to)
+                c.set_primary(to).map(|()| false)
             }
             Chip::Rtw89(c) => {
                 let bw = rtw89_bw(self.cfg.bw_mhz);
                 let (home, to) = (rtl8922a::Chan::around(self.cfg.channel, bw), rtl8922a::Chan::around(primary, bw));
-                if to.center != home.center || to.bw != home.bw || to.band != home.band {
-                    return Err(outside());
+                let same = |a: &rtl8922a::Chan| (a.center, a.band) == (to.center, to.band);
+                let far = match &self.hop {
+                    _ if same(&home) => false,
+                    Some(hop) if same(&hop.far) => true,
+                    _ => return Err(outside()),
+                };
+                let mut away = self.away.lock().unwrap();
+                match &self.hop {
+                    Some(hop) if *away != Some(far) => {
+                        *away = None;
+                        c.hop(hop, &to)?;
+                        *away = Some(far);
+                        Ok(true)
+                    }
+                    _ => c.set_primary(&to).map(|()| false),
                 }
-                c.set_primary(&to)
             }
         }
     }

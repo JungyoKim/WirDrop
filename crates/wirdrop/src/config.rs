@@ -54,6 +54,8 @@ pub struct Tuning {
     /// 전송 중인 상대가 Wi-Fi 때문에 우리 80 MHz 안의 다른 채널(149면 153, 157, 161)에 머무는 슬롯에
     /// 무선도 그 주 채널로 옮겨 따라갑니다 (owly_awdl::Config::follow). 80 MHz일 때만.
     pub follow_channels: bool,
+    /// 상대가 36~48에 두는 슬롯도 따라갑니다 (149에서 만날 때, 빠르게 옮길 수 있는 어댑터만).
+    pub follow_far: bool,
 }
 
 impl Tuning {
@@ -75,6 +77,7 @@ impl Tuning {
             beamformee: false,
             awdl_ext_flags: 0,
             follow_channels: true,
+            follow_far: true,
         }
     }
 }
@@ -162,6 +165,13 @@ pub fn same_80mhz(channel: u8) -> Vec<Channel> {
     (0..4).map(|i| start + 4 * i).filter(|&c| c != channel).map(Channel).collect()
 }
 
+/// 149에서 만나는 iPhone이 공유기를 따라 자리를 둘 수 있는 다른 80 MHz (36~48)의 첫 채널. 44에서 만나는
+/// 나라는 그 묶음이 이미 자기 것이고 149를 쓰지 않습니다. 52~144는 레이더를 살펴야 하는 대역이라 가지
+/// 않습니다.
+pub fn other_80mhz(channel: u8) -> Option<u8> {
+    (149..=161).contains(&channel).then_some(36)
+}
+
 fn invalid(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg)
 }
@@ -199,5 +209,6 @@ mod tests {
         assert_eq!(chans(44), [36, 40, 48]);
         assert_eq!(chans(112), [100, 104, 108]);
         assert!(chans(165).is_empty() && chans(6).is_empty());
+        assert_eq!([149, 44, 6].map(other_80mhz), [Some(36), None, None]);
     }
 }

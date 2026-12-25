@@ -12,6 +12,7 @@ use crate::usb::{Usb, UsbId};
 mod chan;
 mod dm;
 pub mod fw;
+mod hop;
 mod mac;
 mod phy;
 mod rfk;
@@ -27,6 +28,7 @@ pub use dm::DigReport;
 /// 레지스터 정의 (시험 도구가 직접 읽을 때).
 pub use generated::regs;
 use generated::regs::*;
+pub use hop::{Hop, Write};
 pub use rfk::RfkResult;
 pub use tx::{BACAM_STATIC_NUM, HwRate, TX_DESC_SIZE, TxAgg, TxFrame};
 pub use txpwr::TxPowerTables;
@@ -116,6 +118,8 @@ pub struct Rtl8922a {
     gain: Box<phy::BbGain>,
     /// RF 보정 결과를 담는 표의 채널들 (rtw89_rfk_mcc_info_data; [Rtl8922a::set_channel]).
     rfk_tbl: Mutex<[Option<Chan>; chan::RFK_TABLES]>,
+    /// 켜져 있으면 레지스터 쓰기를 차례대로 적어 둡니다 ([Rtl8922a::prepare_hop]).
+    trace: Mutex<Option<Vec<Write>>>,
 }
 
 impl Rtl8922a {
@@ -189,6 +193,7 @@ impl Rtl8922a {
             h2c_seq: AtomicU8::new(0),
             gain: Box::default(),
             rfk_tbl: Mutex::new([None; chan::RFK_TABLES]),
+            trace: Mutex::new(None),
         };
         chip.cv = get(chip.r32(R_AX_SYS_CFG1)?, B_AX_CHIP_VER_MASK) as u8;
         Ok(chip)
@@ -220,13 +225,19 @@ impl Rtl8922a {
         Ok(self.usb.read_wide(a, 1)? as u8)
     }
     pub fn w32(&self, a: u32, v: u32) -> io::Result<()> {
-        self.usb.write_wide(a, v, 4)
+        self.write(a, v, 4)
     }
     pub fn w16(&self, a: u32, v: u16) -> io::Result<()> {
-        self.usb.write_wide(a, v as u32, 2)
+        self.write(a, v as u32, 2)
     }
     pub fn w8(&self, a: u32, v: u8) -> io::Result<()> {
-        self.usb.write_wide(a, v as u32, 1)
+        self.write(a, v as u32, 1)
+    }
+    fn write(&self, a: u32, v: u32, len: u8) -> io::Result<()> {
+        if let Some(t) = self.trace.lock().unwrap().as_mut() {
+            t.push((a, len, v));
+        }
+        self.usb.write_wide(a, v, len as usize)
     }
     fn set32(&self, a: u32, bits: u32) -> io::Result<()> {
         self.w32(a, self.r32(a)? | bits)

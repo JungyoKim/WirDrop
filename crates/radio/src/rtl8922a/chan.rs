@@ -504,9 +504,13 @@ impl Rtl8922a {
 
     /// rtw8922a_chlk_reload: 이 채널의 RF 보정 표를 고르고 BB/RF가 그 표를 쓰게 합니다.
     fn chlk_reload(&self, c: &Chan) -> io::Result<()> {
-        // rtw89_rfk_chan_lookup: 같은 채널이 있으면 그것, 없으면 맨 앞.
+        // rtw89_rfk_chan_lookup: 같은 채널이 있으면 그것, 없으면 빈 자리, 그것도 없으면 맨 앞.
         let mut tbl = self.rfk_tbl.lock().unwrap();
-        let idx = tbl.iter().position(|t| t.as_ref() == Some(c)).unwrap_or(0);
+        let idx = tbl
+            .iter()
+            .position(|t| t.as_ref() == Some(c))
+            .or_else(|| tbl.iter().position(Option::is_none))
+            .unwrap_or(0);
         tbl[idx] = Some(*c);
         drop(tbl);
         for (coef, cfir, path) in [(R_COEF_SEL, R_CFIR_LUT, 0), (R_COEF_SEL_C1, R_CFIR_LUT_C1, 1)] {

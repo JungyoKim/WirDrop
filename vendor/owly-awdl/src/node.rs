@@ -148,8 +148,9 @@ pub struct Config {
     /// unicast as QoS data. For radios that aggregate and take the Block Ack in hardware (usbfwd
     /// with USBFWD_TX_BA).
     pub tx_addba: bool,
-    /// Channels a [Presence::Fixed] radio can also move to between two slots, quickly: those
-    /// sharing its own channel's 80 MHz, where only the primary channel changes. While TCP flows
+    /// Channels a [Presence::Fixed] radio can also move to between two slots, in a few
+    /// milliseconds at most: those sharing its own channel's 80 MHz, where only the primary
+    /// channel changes, and any other it can retune to that fast. While TCP flows
     /// with a peer, the node spends the slots that peer spends on one of these there too, and
     /// announces them. An iPhone on a Wi-Fi network on channel 161 spends half its slots there,
     /// away from our 149, and data with it moved at a third of the speed. Empty: never moves.

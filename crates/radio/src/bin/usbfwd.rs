@@ -242,11 +242,15 @@ struct Stats {
     tx_amsdu: AtomicU64,
     tx_amsdu_msdus: AtomicU64,
     rx_to_us_bytes: AtomicU64,
-    /// 호스트가 청한 주 채널 이동 ([Radio::set_primary]): 횟수, 걸린 시간(합과 최대, µs), 실패.
+    /// 호스트가 청한 채널 이동 ([Radio::tune]): 횟수, 걸린 시간(합과 최대, µs), 실패.
     moves: AtomicU64,
     move_us: AtomicU64,
     move_max_us: AtomicU64,
     move_fail: AtomicU64,
+    /// 그 가운데 다른 80 MHz 묶음으로 간 것 (이쪽이 몇 ms씩 걸립니다): 횟수, 걸린 시간의 합과 최대.
+    hops: AtomicU64,
+    hop_us: AtomicU64,
+    hop_max_us: AtomicU64,
     /// 처음 채널이 아닌 주 채널에 있을 때 우리에게 온 데이터 프레임.
     rx_to_us_moved: AtomicU64,
 }
@@ -432,7 +436,7 @@ struct Relay {
     restart: AtomicBool,
     /// 순수 TCP ACK를 보내기 전에 기다리는 조용한 시간(µs, 0이면 곧바로 보냄).
     ack_quiet_us: i64,
-    /// 처음 채널과 지금 주 채널 ([Radio::set_primary]로 같은 80 MHz 안에서 옮김).
+    /// 처음 채널과 지금 주 채널 ([Radio::tune]으로 옮김).
     home: u8,
     primary: AtomicU8,
     /// AWDL 상대마다 부드럽게 한 RSSI(0-100)와 마지막으로 들린 때: 가장 약한 것이 수신 이득의
@@ -1311,6 +1315,10 @@ impl Relay {
                 g(&s.rx_to_us_moved)
             );
         }
+        let hops = g(&s.hops);
+        if let Some(avg) = g(&s.hop_us).checked_div(hops) {
+            log!("hops to and from the other 80 MHz {hops} (avg {avg} us, max {} us)", g(&s.hop_max_us));
+        }
         if self.reorder_ms > 0 {
             log!(
                 "reorder held {} dup {} old {} skip {} bar {}",
@@ -1638,7 +1646,7 @@ fn parse_mac(s: &str) -> Option<[u8; 6]> {
 }
 
 fn usage() -> io::Error {
-    eprintln!("usage: usbfwd --mac aa:bb:cc:dd:ee:ff [--port 7770] [--peer 127.0.0.1:7771] [--channel 149] [--bw 80] [--stop-file PATH]");
+    eprintln!("usage: usbfwd --mac aa:bb:cc:dd:ee:ff [--port 7770] [--peer 127.0.0.1:7771] [--channel 149] [--bw 80] [--far 36] [--stop-file PATH]");
     io::Error::other("bad arguments")
 }
 
@@ -1773,6 +1781,7 @@ fn run() -> io::Result<()> {
     }
     let mut args = std::env::args().skip(1);
     let (mut mac, mut port, mut peer, mut channel, mut bw, mut stop_file) = (None, 7770u16, "127.0.0.1:7771".to_string(), 149u8, 80u16, None);
+    let mut far = None;
     while let Some(a) = args.next() {
         let v = args.next().ok_or_else(usage)?;
         match a.as_str() {
@@ -1781,6 +1790,7 @@ fn run() -> io::Result<()> {
             "--peer" => peer = v,
             "--channel" => channel = v.parse().map_err(|_| usage())?,
             "--bw" => bw = v.parse().map_err(|_| usage())?,
+            "--far" => far = Some(v.parse().map_err(|_| usage())?),
             "--stop-file" => stop_file = Some(std::path::PathBuf::from(v)),
             _ => return Err(usage()),
         }
@@ -1864,6 +1874,7 @@ fn run() -> io::Result<()> {
         ampdu_density,
         country,
         usb_tx_agg,
+        far,
         ..Config::default()
     };
     let mut radio = Radio::open(cfg.clone())?;
@@ -1905,12 +1916,15 @@ fn run() -> io::Result<()> {
     voice_access(&radio);
     let fmt_vht = |v: Option<Vht>| v.map(Vht::name).unwrap_or_else(|| "off".into());
     log!(
-        "ch {channel}/{bw} MHz, mac {}, ack responder armed, retries {}, data {}, ack {}, far {}, reorder {reorder_ms} ms, ack pacing {ack_quiet_us}/{ack_hold_us} us, UDP 127.0.0.1:{port} <-> {peer}",
+        "ch {channel}/{bw} MHz, mac {}, ack responder armed, retries {}, data {}, ack {}, far {}, reorder {reorder_ms} ms, ack pacing {ack_quiet_us}/{ack_hold_us} us, UDP 127.0.0.1:{port} <-> {peer}{}",
         mac_str(&ours),
         radio.cfg.retry_limit,
         he_data.map_or_else(|| fmt_vht(vht), |(n, m)| format!("HE {n}/{m}")),
         fmt_vht(ack_vht),
-        far_vht.name()
+        far_vht.name(),
+        // 호스트가 이 말을 보고 그 채널의 슬롯도 따라갑니다.
+        far.filter(|_| radio.can_hop())
+            .map_or_else(String::new, |c| format!(", hops to channel {c}"))
     );
 
     // 다시 올린 때들: 2분에 다섯 번이면 칩이 아니라 먼 상대의 약한 링크로 보고 2분 동안 보지 않습니다.
@@ -2072,21 +2086,26 @@ fn watchdog(radio: &Radio, relay: &Relay) {
     }
 }
 
-/// 호스트가 청한 같은 80 MHz 안의 주 채널로 옮기고 ([Radio::set_primary]) 걸린 시간을 셉니다.
+/// 호스트가 청한 채널로 옮기고 ([Radio::tune]) 걸린 시간을 셉니다.
 fn move_primary(radio: &Radio, relay: &Relay, ch: u8) {
     if relay.primary.load(Relaxed) == ch {
         return;
     }
     let s = &relay.stats;
     let t = Instant::now();
-    match radio.set_primary(ch) {
-        Ok(()) => {
+    match radio.tune(ch) {
+        Ok(hopped) => {
             let us = t.elapsed().as_micros() as u64;
             relay.primary.store(ch, Relaxed);
-            s.move_us.fetch_add(us, Relaxed);
-            s.move_max_us.fetch_max(us, Relaxed);
-            if s.moves.fetch_add(1, Relaxed) < 3 {
-                log!("moved to primary channel {ch} in {us} us");
+            let (count, sum, max) = if hopped {
+                (&s.hops, &s.hop_us, &s.hop_max_us)
+            } else {
+                (&s.moves, &s.move_us, &s.move_max_us)
+            };
+            sum.fetch_add(us, Relaxed);
+            max.fetch_max(us, Relaxed);
+            if count.fetch_add(1, Relaxed) < 3 {
+                log!("{} channel {ch} in {us} us", if hopped { "hopped to" } else { "moved to primary" });
             }
         }
         Err(e) => {

@@ -15,7 +15,7 @@ pub(super) const PHY_CR_BASE: u32 = 0x20000;
 const RF_BASE_ADDR: [u32; 2] = [0xe000, 0xf000];
 /// A-die RF 레지스터를 쓰는 HWSI 자리 (rtw89_phy_write_full_rf_v2_a).
 const HWSI_IDLE: [u32; 2] = [0x2c24, 0x2d24];
-const HWSI_WRITE: [u32; 2] = [0x2ae0, 0x2be0];
+pub(super) const HWSI_WRITE: [u32; 2] = [0x2ae0, 0x2be0];
 /// A-die RF 레지스터를 읽는 HWSI 자리 (rtw89_phy_read_full_rf_v2_a).
 const HWSI_READ: [u32; 2] = [0x2adc, 0x2bdc];
 pub(super) const RFREG_MASK: u32 = 0xfffff;

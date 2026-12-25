@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// usbfwd는 무선이 올라와 채널에 있으면 이 줄을 남깁니다.
 const READY: &str = "usbfwd: ch ";
+/// 그 줄의 끝에, 다른 80 MHz로도 옮길 수 있으면 있는 말.
+const HOPS: &str = ", hops to channel ";
 
 /// usbfwd를 돌리는 방법. 기본값은 TP-Link Archer T3U Nano에서 재서 가장 좋았던 것이고, usbfwd는
 /// RTL8912AU(ipTIME BE6500UA)에도 같은 VHT 속도를 씁니다 (송신 출력 지수는 T3U에만 쓰고, RTL8912AU는
@@ -46,6 +48,8 @@ pub struct UsbfwdOptions {
     pub radio_port: u16,
     pub host_port: u16,
     pub ready_timeout: Duration,
+    /// 이 채널의 80 MHz로도 빠르게 옮길 수 있게 준비합니다. 되는 어댑터에서만 됩니다 ([Usbfwd::hops]).
+    pub far: Option<u8>,
     /// usbfwd에 더 넘길 환경 변수.
     pub env: Vec<(String, String)>,
 }
@@ -69,6 +73,7 @@ impl UsbfwdOptions {
             radio_port: 7770,
             host_port: 7771,
             ready_timeout: Duration::from_secs(30),
+            far: None,
             env: Vec::new(),
         }
     }
@@ -78,6 +83,7 @@ impl UsbfwdOptions {
 pub struct Usbfwd {
     child: Child,
     stop_file: PathBuf,
+    hops: bool,
     /// 마지막에 선언해, Drop이 usbfwd에 멈추라고 한 뒤에 닫힙니다.
     _job: Option<KillOnClose>,
 }
@@ -101,6 +107,9 @@ impl Usbfwd {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW);
+        if let Some(far) = opts.far {
+            cmd.args(["--far", &far.to_string()]);
+        }
         let mut set = |k: &str, v: Option<String>| {
             if let Some(v) = v {
                 cmd.env(k, v);
@@ -125,12 +134,18 @@ impl Usbfwd {
         let (ready_tx, ready_rx) = mpsc::channel();
         forward(child.stderr.take().unwrap(), "usbfwd", true, Some(ready_tx));
         forward(child.stdout.take().unwrap(), "usbfwd-out", false, None);
-        let mut usbfwd = Usbfwd { child, stop_file, _job: job };
+        let mut usbfwd = Usbfwd {
+            child,
+            stop_file,
+            hops: false,
+            _job: job,
+        };
         let deadline = Instant::now() + opts.ready_timeout;
         loop {
             match ready_rx.recv_timeout(Duration::from_millis(200)) {
                 Ok(line) => {
                     tracing::info!("{line}");
+                    usbfwd.hops = line.contains(HOPS);
                     return Ok(usbfwd);
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) | Err(mpsc::RecvTimeoutError::Timeout) if !usbfwd.is_running() => {
@@ -144,6 +159,11 @@ impl Usbfwd {
                 Err(_) => {}
             }
         }
+    }
+
+    /// [UsbfwdOptions::far]의 채널로도 옮길 수 있는지.
+    pub fn hops(&self) -> bool {
+        self.hops
     }
 
     pub fn is_running(&mut self) -> bool {

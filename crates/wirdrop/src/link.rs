@@ -4,11 +4,11 @@ use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::path::PathBuf;
 
 use owly_awdl::driver::{self, Running};
-use owly_awdl::{MacAddr, PeerInfo};
+use owly_awdl::{Channel, MacAddr, PeerInfo};
 use tokio::sync::watch;
 
 use crate::air::UdpAir;
-use crate::config::{Tuning, awdl_config, same_80mhz};
+use crate::config::{Tuning, awdl_config, other_80mhz, same_80mhz};
 use crate::netif::{self, WintunNetif};
 use crate::rights;
 use crate::usbfwd::{Usbfwd, UsbfwdOptions};
@@ -86,6 +86,9 @@ impl Link {
             awdl.follow = same_80mhz(cfg.channel);
         }
         let mut usb = cfg.usbfwd.clone();
+        if cfg.tuning.follow_far && !awdl.follow.is_empty() {
+            usb.far = other_80mhz(cfg.channel);
+        }
         if cfg.tuning.tx_ampdu {
             usb.env.push(("USBFWD_TX_BA".into(), "1".into()));
         }
@@ -102,6 +105,10 @@ impl Link {
         });
         let netif = netif?;
         let usbfwd = started?;
+        if let Some(far) = usb.far.filter(|_| usbfwd.hops()) {
+            awdl.follow.push(Channel(far));
+            awdl.follow.extend(same_80mhz(far));
+        }
         let interface = Interface {
             index: netif.index(),
             addr: netif.addr(),
