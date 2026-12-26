@@ -231,7 +231,7 @@ impl<W: Write> Write for Hashing<'_, W> {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -266,7 +266,7 @@ fn opened(handle: *mut c_void) -> io::Result<Internet> {
 }
 
 /// https URL을 out으로 GET합니다 (리디렉션을 따릅니다). limit 바이트를 넘으면 오류.
-fn get(url: &str, limit: u64, out: &mut dyn Write) -> io::Result<u64> {
+pub fn get(url: &str, limit: u64, out: &mut dyn Write) -> io::Result<u64> {
     get_raw(url, limit, out).map_err(readable)
 }
 

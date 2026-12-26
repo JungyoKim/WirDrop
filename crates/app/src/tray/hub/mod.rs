@@ -3,6 +3,7 @@
 mod account;
 mod lifecycle;
 mod receive;
+mod runtime;
 mod send;
 mod updates;
 
@@ -58,6 +59,10 @@ pub enum HubEvent {
     LogsGathered(Result<PathBuf, String>),
     /// 이 PC의 Bluetooth. 알 수 없으면 None.
     Bluetooth(Option<Bluetooth>),
+    /// 기기 메뉴를 열 수 없습니다: 거기서 보내려던 것, 또는 (막 시작했을 때) None.
+    NoMenu(Option<Goods>),
+    /// Windows App Runtime을 설치하는 일의 진행.
+    Runtime(runtime::Step),
 }
 
 pub enum MenuCmd {
@@ -230,6 +235,10 @@ pub struct Hub {
     busy_at: Option<Instant>,
     /// 마지막 업데이트가 실패했습니다: [UPDATE_RETRY] 뒤에 다시 봅니다.
     update_failed: bool,
+    /// Windows App Runtime을 설치하는 중이면 그 멈춤 표시.
+    runtime: Option<Arc<AtomicBool>>,
+    /// 기기 메뉴를 열 수 없어 아직 보내지 못한 것.
+    unsent: Option<Goods>,
 }
 
 pub async fn run(events: UnboundedSender<HubEvent>, mut rx: UnboundedReceiver<HubEvent>, ui: UiHandle, greet: bool) {
@@ -279,6 +288,8 @@ pub async fn run(events: UnboundedSender<HubEvent>, mut rx: UnboundedReceiver<Hu
         updating: false,
         busy_at: None,
         update_failed: false,
+        runtime: None,
+        unsent: None,
     };
     tracing::info!("adapter: {:?}, Explorer menu: {menu_installed}", hub.adapter);
     tokio::spawn(serve(events.clone()));
@@ -409,6 +420,8 @@ impl Hub {
             HubEvent::Clipboard(read) => self.send_clipboard(read),
             HubEvent::LogsGathered(done) => self.logs_gathered(done),
             HubEvent::Bluetooth(state) => self.bluetooth_is(state),
+            HubEvent::NoMenu(goods) => self.no_menu(goods),
+            HubEvent::Runtime(step) => self.runtime_step(step),
             HubEvent::DevicesChanged => {
                 // USB 변화는 몰려서 옵니다: 잠깐 멎은 뒤에 봅니다.
                 self.devices_dirty = Some(Instant::now());
@@ -837,6 +850,10 @@ impl Hub {
             ("reveal", _) => crate::win::reveal(std::path::Path::new(rest)),
             ("url", _) if rest.starts_with("http") => crate::win::open(rest),
             ("start", _) => self.restart_engine(),
+            ("runtime", _) => self.install_runtime(),
+            ("runtime-stop", _) => self.stop_runtime(),
+            ("runtime-later", _) => self.leave_runtime(),
+            ("runtime-share", _) => self.share_unsent(),
             _ => self.ui.show_menu(),
         }
     }

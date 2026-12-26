@@ -766,6 +766,160 @@ plain! {
         es: "Desactivado",
     }
 
+    // Installing the Windows App Runtime
+    "Windows App Runtime needed" => {
+        ja: "Windows App Runtimeが必要です",
+        zh_cn: "需要 Windows App Runtime",
+        zh_tw: "需要 Windows App Runtime",
+        de: "Windows App Runtime erforderlich",
+        fr: "Windows App Runtime requis",
+        es: "Se necesita Windows App Runtime",
+    }
+    "Microsoft's component for the device list and menus (125 MB)." => {
+        ja: "デバイスのリストとメニューに使うMicrosoftのコンポーネントです（125 MB）。",
+        zh_cn: "这是设备列表和菜单所用的 Microsoft 组件 (125 MB)。",
+        zh_tw: "這是裝置列表和選單所用的 Microsoft 元件 (125 MB)。",
+        de: "Microsoft-Komponente für Geräteliste und Menüs (125 MB).",
+        fr: "Composant Microsoft pour la liste des appareils et les menus (125 Mo).",
+        es: "Componente de Microsoft para la lista de dispositivos y los menús (125 MB).",
+    }
+    "Setup needed" => {
+        ja: "インストールが必要",
+        zh_cn: "需要安装",
+        zh_tw: "需要安裝",
+        de: "Installation nötig",
+        fr: "Installation requise",
+        es: "Hay que instalarlo",
+    }
+    "Not Now" => {
+        ja: "今はしない",
+        zh_cn: "以后再说",
+        zh_tw: "稍後再說",
+        de: "Nicht jetzt",
+        fr: "Plus tard",
+        es: "Ahora no",
+    }
+    "Install" => {
+        ja: "インストール",
+        zh_cn: "安装",
+        zh_tw: "安裝",
+        de: "Installieren",
+        fr: "Installer",
+        es: "Instalar",
+    }
+    "Installing" => {
+        ja: "インストール中",
+        zh_cn: "正在安装",
+        zh_tw: "正在安裝",
+        de: "Installation",
+        fr: "Installation",
+        es: "Instalando",
+    }
+    "Installing…" => {
+        ja: "インストール中…",
+        zh_cn: "正在安装…",
+        zh_tw: "正在安裝…",
+        de: "Wird installiert …",
+        fr: "Installation…",
+        es: "Instalando…",
+    }
+    "Downloading…" => {
+        ja: "ダウンロード中…",
+        zh_cn: "正在下载…",
+        zh_tw: "正在下載…",
+        de: "Wird geladen …",
+        fr: "Téléchargement…",
+        es: "Descargando…",
+    }
+    "Windows App Runtime installed" => {
+        ja: "Windows App Runtimeをインストールしました",
+        zh_cn: "已安装 Windows App Runtime",
+        zh_tw: "已安裝 Windows App Runtime",
+        de: "Windows App Runtime installiert",
+        fr: "Windows App Runtime installé",
+        es: "Windows App Runtime instalado",
+    }
+    "The device list and menus work now." => {
+        ja: "デバイスのリストとメニューを使えるようになりました。",
+        zh_cn: "设备列表和菜单现在可以使用了。",
+        zh_tw: "裝置列表和選單現在可以使用了。",
+        de: "Geräteliste und Menüs funktionieren jetzt.",
+        fr: "La liste des appareils et les menus fonctionnent maintenant.",
+        es: "La lista de dispositivos y los menús ya funcionan.",
+    }
+    "Installed" => {
+        ja: "インストールしました",
+        zh_cn: "已安装",
+        zh_tw: "已安裝",
+        de: "Installiert",
+        fr: "Installé",
+        es: "Instalado",
+    }
+    "Choose Device" => {
+        ja: "デバイスを選択",
+        zh_cn: "选择设备",
+        zh_tw: "選擇裝置",
+        de: "Gerät wählen",
+        fr: "Choisir l’appareil",
+        es: "Elegir dispositivo",
+    }
+    "Windows App Runtime not installed" => {
+        ja: "Windows App Runtimeをインストールできませんでした",
+        zh_cn: "无法安装 Windows App Runtime",
+        zh_tw: "無法安裝 Windows App Runtime",
+        de: "Windows App Runtime nicht installiert",
+        fr: "Windows App Runtime non installé",
+        es: "Windows App Runtime no instalado",
+    }
+    "Not installed" => {
+        ja: "インストールできませんでした",
+        zh_cn: "未能安装",
+        zh_tw: "未能安裝",
+        de: "Nicht installiert",
+        fr: "Non installé",
+        es: "No instalado",
+    }
+    "Download Page" => {
+        ja: "ダウンロードページ",
+        zh_cn: "下载页面",
+        zh_tw: "下載頁面",
+        de: "Download-Seite",
+        fr: "Page de téléchargement",
+        es: "Página de descarga",
+    }
+    "Check the internet connection and try again." => {
+        ja: "インターネット接続を確認して、もう一度お試しください。",
+        zh_cn: "请检查网络连接后重试。",
+        zh_tw: "請檢查網路連線後再試一次。",
+        de: "Prüfe die Internetverbindung und versuche es erneut.",
+        fr: "Vérifiez la connexion Internet et réessayez.",
+        es: "Comprueba la conexión a internet e inténtalo de nuevo.",
+    }
+    "Couldn't open the device list" => {
+        ja: "デバイスのリストを開けませんでした",
+        zh_cn: "无法打开设备列表",
+        zh_tw: "無法打開裝置列表",
+        de: "Geräteliste konnte nicht geöffnet werden",
+        fr: "Impossible d’ouvrir la liste des appareils",
+        es: "No se pudo abrir la lista de dispositivos",
+    }
+    "Quit WirDrop and open it again." => {
+        ja: "WirDropを終了して、もう一度開いてください。",
+        zh_cn: "请退出 WirDrop，然后重新打开。",
+        zh_tw: "請結束 WirDrop，然後重新打開。",
+        de: "Beende WirDrop und öffne es erneut.",
+        fr: "Quittez WirDrop, puis rouvrez-le.",
+        es: "Cierra WirDrop y vuelve a abrirlo.",
+    }
+    "Install Windows App Runtime (125 MB)" => {
+        ja: "Windows App Runtimeをインストール（125 MB）",
+        zh_cn: "安装 Windows App Runtime (125 MB)",
+        zh_tw: "安裝 Windows App Runtime (125 MB)",
+        de: "Windows App Runtime installieren (125 MB)",
+        fr: "Installer Windows App Runtime (125 Mo)",
+        es: "Instalar Windows App Runtime (125 MB)",
+    }
+
     // Sending
     "Nothing to send" => {
         ja: "送信するものがありません",
@@ -1253,6 +1407,14 @@ with_values! { $
         de: "Einrichtungsfehler ({code}). Siehe logs\\setup.log.",
         fr: "Erreur d’installation ({code}). Voir logs\\setup.log.",
         es: "Error de instalación ({code}). Consulta logs\\setup.log.",
+    }
+    "Error from Microsoft's installer ({code})" => {
+        ja: "Microsoftのインストーラーのエラー（{code}）",
+        zh_cn: "Microsoft 安装程序出错 ({code})",
+        zh_tw: "Microsoft 安裝程式發生錯誤 ({code})",
+        de: "Fehler im Installationsprogramm von Microsoft ({code})",
+        fr: "Erreur du programme d’installation de Microsoft ({code})",
+        es: "Error del instalador de Microsoft ({code})",
     }
     "Sign out of {label}?" => {
         ja: "{label}からサインアウトしますか？",

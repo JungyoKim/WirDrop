@@ -226,6 +226,85 @@ impl Cards {
         });
     }
 
+    /// Windows App Runtime이 없어 기기 목록을 열 수 없습니다: 설치할지 묻습니다 ("runtime" 카드).
+    pub fn ask_runtime(&self) {
+        self.show(Card {
+            tag: "runtime".into(),
+            kind: Kind::Ask,
+            glyph: Some(Glyph::Info),
+            title: t!("Windows App Runtime이 필요합니다", "Windows App Runtime needed").into(),
+            detail: t!(
+                "기기 목록과 메뉴에 쓰는 Microsoft 구성 요소 (125 MB)",
+                "Microsoft's component for the device list and menus (125 MB)."
+            )
+            .into(),
+            brief: t!("설치 필요", "Setup needed").into(),
+            buttons: vec![
+                Button::new(t!("나중에", "Not Now"), "runtime-later", false),
+                Button::new(t!("설치", "Install"), "runtime", true),
+            ],
+            ..Card::default()
+        });
+    }
+
+    /// 그것을 받거나 설치하는 중. 받는 동안은 멈출 수 있습니다.
+    pub fn runtime_going(&self, progress: Progress, stoppable: bool) {
+        self.show(Card {
+            tag: "runtime".into(),
+            kind: Kind::Transfer,
+            glyph: Some(Glyph::Receive),
+            title: "Windows App Runtime".into(),
+            brief: t!("설치 중", "Installing").into(),
+            progress: Some(progress),
+            cancel: stoppable.then(|| "runtime-stop".into()),
+            ..Card::default()
+        });
+    }
+
+    pub fn runtime_progress(&self, progress: Progress) {
+        self.island.progress("runtime", progress);
+    }
+
+    /// 설치했습니다. 보내려던 것이 있으면 (unsent) 이어서 기기를 고르게 합니다: 그사이 사용자는 다른
+    /// 일을 하고 있을 수 있어, 메뉴를 바로 띄우지 않고 누르기를 기다립니다.
+    pub fn runtime_ready(&self, unsent: bool) {
+        self.show(Card {
+            tag: "runtime".into(),
+            kind: if unsent { Kind::Ask } else { Kind::Result },
+            glyph: Some(Glyph::Done),
+            tint: Tint::Green,
+            title: t!("Windows App Runtime을 설치했습니다", "Windows App Runtime installed").into(),
+            detail: t!("이제 기기 목록과 메뉴가 열립니다.", "The device list and menus work now.").into(),
+            brief: t!("설치했습니다", "Installed").into(),
+            buttons: if unsent {
+                vec![
+                    Button::new(t!("나중에", "Not Now"), "runtime-later", false),
+                    Button::new(t!("보낼 기기 고르기", "Choose Device"), "runtime-share", true),
+                ]
+            } else {
+                Vec::new()
+            },
+            ..Card::default()
+        });
+    }
+
+    pub fn runtime_failed(&self, why: &str) {
+        self.show(Card {
+            tag: "runtime".into(),
+            kind: Kind::Result,
+            glyph: Some(Glyph::Failed),
+            tint: Tint::Red,
+            title: t!("Windows App Runtime을 설치하지 못했습니다", "Windows App Runtime not installed").into(),
+            detail: why.into(),
+            brief: t!("설치하지 못했습니다", "Not installed").into(),
+            buttons: vec![
+                Button::new(t!("다운로드 페이지", "Download Page"), &format!("url:{}", crate::runtime::PAGE), false),
+                Button::new(t!("다시 시도", "Try Again"), "runtime", true),
+            ],
+            ..Card::default()
+        });
+    }
+
     /// 웹 주소가 아닌 링크를 받았습니다: 여는 버튼 없이 보여만 줍니다.
     pub fn link_text(&self, id: u64, sender: &str, url: &str) {
         self.show(Card {
@@ -446,6 +525,19 @@ mod tests {
             "Downloading iCloud components… (once, 160 MB)"
         ));
         next("signing-in");
+        cards.ask_runtime();
+        next("runtime-ask");
+        cards.runtime_going(rate::bar(41_000_000, 125_485_368, speed, ""), true);
+        next("runtime-download");
+        cards.runtime_going(rate::waiting(t!("설치하는 중…", "Installing…")), false);
+        next("runtime-setup");
+        cards.runtime_ready(true);
+        next("runtime-ready");
+        cards.runtime_failed(t!(
+            "인터넷 연결을 확인하고 다시 해 보세요.",
+            "Check the internet connection and try again."
+        ));
+        next("runtime-failed");
         let handle = cards.handle();
         std::thread::spawn(move || crate::signin::island_code(&handle, false));
         next("code");

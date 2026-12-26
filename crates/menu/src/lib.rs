@@ -378,36 +378,66 @@ impl IXamlMetadataProvider_Impl for App_Impl {
     }
 }
 
+/// 메뉴를 그리는 WinUI 3가 든 Windows App Runtime 2의 프레임워크 패키지.
+const RUNTIME: windows_sys::core::PCWSTR = w!("Microsoft.WindowsAppRuntime.2_8wekyb3d8bbwe");
+
+/// Windows App Runtime 2가 있는지. 없으면 [Menu::start]는 실패합니다.
+pub fn runtime_installed() -> bool {
+    Dependency::on(RUNTIME).is_ok()
+}
+
+/// 이 프로세스가 사는 동안의 패키지 의존성. 그 패키지가 있어야 만들어집니다.
+struct Dependency(windows_sys::core::PWSTR);
+
+impl Drop for Dependency {
+    fn drop(&mut self) {
+        // SAFETY: TryCreatePackageDependency가 준 문자열을 문서대로 해제합니다.
+        unsafe { HeapFree(GetProcessHeap(), 0, self.0.cast()) };
+    }
+}
+
+impl Dependency {
+    fn on(family: windows_sys::core::PCWSTR) -> Result<Dependency> {
+        #[cfg(target_arch = "x86_64")]
+        const ARCH: PackageDependencyProcessorArchitectures =
+            windows_sys::Win32::Storage::Packaging::Appx::PackageDependencyProcessorArchitectures_X64;
+        #[cfg(target_arch = "aarch64")]
+        const ARCH: PackageDependencyProcessorArchitectures =
+            windows_sys::Win32::Storage::Packaging::Appx::PackageDependencyProcessorArchitectures_Arm64;
+        #[cfg(target_arch = "x86")]
+        const ARCH: PackageDependencyProcessorArchitectures =
+            windows_sys::Win32::Storage::Packaging::Appx::PackageDependencyProcessorArchitectures_X86;
+        let mut id = std::ptr::null_mut();
+        // SAFETY: 지역 변수에 대한 출력 포인터.
+        let hr = unsafe {
+            TryCreatePackageDependency(
+                std::ptr::null_mut(),
+                family,
+                PACKAGE_VERSION {
+                    Anonymous: PACKAGE_VERSION_0 { Version: 2 << 48 },
+                },
+                ARCH | PackageDependencyProcessorArchitectures_Neutral,
+                PackageDependencyLifetimeKind_Process,
+                std::ptr::null(),
+                CreatePackageDependencyOptions_None,
+                &mut id,
+            )
+        };
+        if hr < 0 {
+            return Err(Error::new(HRESULT(hr), "the Windows App Runtime 2 isn't installed"));
+        }
+        Ok(Dependency(id))
+    }
+}
+
 /// 패키지되지 않은 이 프로세스에 Windows App Runtime 2 프레임워크 패키지를 더합니다.
 fn bootstrap() -> Result<()> {
-    #[cfg(target_arch = "x86_64")]
-    const ARCH: PackageDependencyProcessorArchitectures = windows_sys::Win32::Storage::Packaging::Appx::PackageDependencyProcessorArchitectures_X64;
-    #[cfg(target_arch = "aarch64")]
-    const ARCH: PackageDependencyProcessorArchitectures = windows_sys::Win32::Storage::Packaging::Appx::PackageDependencyProcessorArchitectures_Arm64;
-    #[cfg(target_arch = "x86")]
-    const ARCH: PackageDependencyProcessorArchitectures = windows_sys::Win32::Storage::Packaging::Appx::PackageDependencyProcessorArchitectures_X86;
-    let mut id = std::ptr::null_mut();
+    let runtime = Dependency::on(RUNTIME)?;
     let mut full_name = std::ptr::null_mut();
     let mut context = std::ptr::null_mut();
     // SAFETY: 지역 변수에 대한 출력 포인터. 문자열은 문서대로 해제합니다.
     unsafe {
-        let hr = TryCreatePackageDependency(
-            std::ptr::null_mut(),
-            w!("Microsoft.WindowsAppRuntime.2_8wekyb3d8bbwe"),
-            PACKAGE_VERSION {
-                Anonymous: PACKAGE_VERSION_0 { Version: 2 << 48 },
-            },
-            ARCH | PackageDependencyProcessorArchitectures_Neutral,
-            PackageDependencyLifetimeKind_Process,
-            std::ptr::null(),
-            CreatePackageDependencyOptions_None,
-            &mut id,
-        );
-        if hr < 0 {
-            return Err(Error::new(HRESULT(hr), "the Windows App Runtime 2 isn't installed"));
-        }
-        let hr = AddPackageDependency(id, 0, AddPackageDependencyOptions_None, &mut context, &mut full_name);
-        HeapFree(GetProcessHeap(), 0, id.cast());
+        let hr = AddPackageDependency(runtime.0, 0, AddPackageDependencyOptions_None, &mut context, &mut full_name);
         if !full_name.is_null() {
             HeapFree(GetProcessHeap(), 0, full_name.cast());
         }
@@ -860,5 +890,20 @@ fn system_theme() -> ElementTheme {
         (0, 0) => ElementTheme::Dark,
         (0, _) => ElementTheme::Light,
         _ => ElementTheme::Default,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_package_that_isnt_here_is_missing() {
+        // Windows가 어느 PC에나 두는 프레임워크는 아니므로 없는 이름만 봅니다.
+        let e = Dependency::on(w!("Microsoft.WindowsAppRuntime.99_8wekyb3d8bbwe"))
+            .err()
+            .expect("no such package");
+        // STATEREPOSITORY_E_DEPENDENCY_NOT_RESOLVED
+        assert_eq!(e.code().0 as u32, 0x8067_0016);
     }
 }

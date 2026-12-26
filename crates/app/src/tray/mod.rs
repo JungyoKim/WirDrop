@@ -134,6 +134,7 @@ const ID_OPEN_DIR: usize = 2;
 const ID_RECEIVE: usize = 3;
 const ID_AUTOSTART: usize = 4;
 const ID_RECONNECT: usize = 6;
+const ID_RUNTIME: usize = 7;
 const ID_EXIT: usize = 8;
 
 struct Ctx {
@@ -143,6 +144,8 @@ struct Ctx {
     icons: [HICON; 2],
     /// Fluent 메뉴. WinUI가 시작하지 못하면 None이고 고전 메뉴를 씁니다.
     menu: Option<wirdrop_menu::Menu>,
+    /// Fluent 메뉴가 없는 까닭이 없는 Windows App Runtime입니다: 설치되면 다시 시작합니다 ([fluent]).
+    no_runtime: bool,
     /// 열린 Fluent 메뉴를 만든 상태: 메뉴의 키가 이것을 가리킵니다.
     shown: TrayView,
     picks: Arc<Mutex<VecDeque<String>>>,
@@ -234,21 +237,12 @@ pub fn main(args: &[String]) -> io::Result<()> {
     let picks = Arc::new(Mutex::new(VecDeque::new()));
     let share_request = Arc::new(Mutex::new(None));
     let notice_request: NoticeRequest = Arc::new(Mutex::new(None));
-    let menu = {
-        let (picks, hwnd) = (picks.clone(), hwnd.0 as isize);
-        wirdrop_menu::Menu::start(move |key| {
-            picks.lock().unwrap().push_back(key);
-            // SAFETY: 우리 창에 보냅니다.
-            let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_MENU_PICK, WPARAM(0), LPARAM(0)) };
-        })
-    };
-    let menu = match menu {
-        Ok(menu) => Some(menu),
-        Err(e) => {
-            tracing::warn!("no Fluent menu, so the classic one: {e}");
-            None
-        }
-    };
+    let menu = start_menu(hwnd, &picks);
+    let no_runtime = menu.is_none() && !wirdrop_menu::runtime_installed();
+    if no_runtime && !quiet && pick.is_none() {
+        // 처음 켰거나 사용자가 켰습니다: 보내다가 알게 하지 않고 지금 알립니다.
+        let _ = tx.send(HubEvent::NoMenu(None));
+    }
     CTX.with_borrow_mut(|c| {
         *c = Some(Ctx {
             events: tx.clone(),
@@ -256,6 +250,7 @@ pub fn main(args: &[String]) -> io::Result<()> {
             taskbar_created,
             icons,
             menu,
+            no_runtime,
             shown: TrayView::default(),
             picks,
             icon_at: None,
@@ -296,6 +291,34 @@ pub fn main(args: &[String]) -> io::Result<()> {
     }
     remove_icon(hwnd);
     Ok(())
+}
+
+/// WinUI의 Fluent 메뉴를 시작합니다. 안 되면 None입니다.
+fn start_menu(hwnd: HWND, picks: &Arc<Mutex<VecDeque<String>>>) -> Option<wirdrop_menu::Menu> {
+    let (picks, hwnd) = (picks.clone(), hwnd.0 as isize);
+    wirdrop_menu::Menu::start(move |key| {
+        picks.lock().unwrap().push_back(key);
+        // SAFETY: 우리 창에 보냅니다.
+        let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_MENU_PICK, WPARAM(0), LPARAM(0)) };
+    })
+    .map_err(|e| tracing::warn!("no Fluent menu, so the classic one: {e}"))
+    .ok()
+}
+
+/// Fluent 메뉴. Windows App Runtime이 없어 시작하지 못했다면, 그사이 설치되었을 때 여기서 시작합니다.
+fn fluent(hwnd: HWND) -> Option<wirdrop_menu::Menu> {
+    let (menu, no_runtime, picks) = CTX.with_borrow(|c| c.as_ref().map(|c| (c.menu.clone(), c.no_runtime, c.picks.clone())))?;
+    if menu.is_some() || !no_runtime || !wirdrop_menu::runtime_installed() {
+        return menu;
+    }
+    let menu = start_menu(hwnd, &picks);
+    CTX.with_borrow_mut(|c| {
+        if let Some(c) = c {
+            c.menu = menu.clone();
+            c.no_runtime = false;
+        }
+    });
+    menu
 }
 
 /// 프로세스 pid가 끝나길 최대 15초 기다립니다.
@@ -595,7 +618,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_SHARE => {
-            open_share();
+            open_share(hwnd);
             LRESULT(0)
         }
         WM_NOTICE => {
@@ -636,18 +659,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 }
 
 fn show_menu(hwnd: HWND, x: i32, y: i32) {
-    let fluent = CTX.with_borrow_mut(|c| {
+    let menu = fluent(hwnd);
+    let shown = CTX.with_borrow_mut(|c| {
         let c = c.as_mut()?;
         // 트레이 메뉴가 기기 메뉴 자리를 차지합니다.
         unshare(c);
-        let menu = c.menu.clone()?;
         c.shown = c.view.lock().unwrap().clone();
-        Some(menu.show(x, y, menu::entries(&c.shown)))
+        Some(menu?.show(x, y, menu::entries(&c.shown)))
     });
-    if fluent == Some(true) {
+    if shown == Some(true) {
         return;
     }
-    let Some(view) = CTX.with_borrow(|c| Some(c.as_ref()?.view.lock().unwrap().clone())) else {
+    let Some((view, no_runtime)) = CTX.with_borrow(|c| {
+        let c = c.as_ref()?;
+        Some((c.view.lock().unwrap().clone(), c.no_runtime))
+    }) else {
         return;
     };
     // SAFETY: 여기서 만들고 띄우고 없애는 메뉴. 문자열은 호출보다 오래 삽니다.
@@ -674,6 +700,13 @@ fn show_menu(hwnd: HWND, x: i32, y: i32) {
         );
         let _ = SetMenuDefaultItem(menu, ID_OPEN_DIR as u32, 0);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        if no_runtime {
+            item(
+                MF_STRING,
+                ID_RUNTIME,
+                t!("Windows App Runtime 설치 (125 MB)", "Install Windows App Runtime (125 MB)"),
+            );
+        }
         item(MF_STRING, ID_EXIT, t!("종료", "Quit"));
         let _ = SetForegroundWindow(hwnd);
         let cmd = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN).0, x, y, hwnd, None);
@@ -686,6 +719,7 @@ fn show_menu(hwnd: HWND, x: i32, y: i32) {
         ID_RECEIVE => MenuCmd::ToggleReceive,
         ID_AUTOSTART => MenuCmd::ToggleAutostart,
         ID_RECONNECT => MenuCmd::Reconnect,
+        ID_RUNTIME => MenuCmd::Press("runtime".into()),
         ID_EXIT => MenuCmd::Exit,
         _ => return,
     };
@@ -693,17 +727,19 @@ fn show_menu(hwnd: HWND, x: i32, y: i32) {
 }
 
 /// 허브가 요청한 기기 메뉴를 엽니다 (UiHandle::share).
-fn open_share() {
-    let Some((menu, goods, view)) = CTX.with_borrow(|c| {
+fn open_share(hwnd: HWND) {
+    let menu = fluent(hwnd);
+    let Some((goods, view)) = CTX.with_borrow(|c| {
         let c = c.as_ref()?;
         let goods = c.share_request.lock().unwrap().take()?;
-        Some((c.menu.clone(), goods, c.view.lock().unwrap().clone()))
+        Some((goods, c.view.lock().unwrap().clone()))
     }) else {
         return;
     };
     let Some(menu) = menu else {
-        // 기기를 띄울 Fluent 메뉴가 없습니다: 고전 메뉴는 열린 동안 바뀔 수 없습니다.
+        // 기기를 띄울 Fluent 메뉴가 없습니다: 고전 메뉴는 열린 동안 바뀔 수 없습니다. 허브가 알립니다.
         tracing::warn!("no Fluent menu for the device list");
+        send(HubEvent::NoMenu(Some(goods)));
         return;
     };
     let (entries, devices, note) = menu::share_entries(&view, &goods);

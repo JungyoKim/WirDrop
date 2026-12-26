@@ -25,6 +25,7 @@ mod ipc;
 mod paths;
 mod record;
 mod report;
+mod runtime;
 mod service;
 mod settings;
 mod signin;
