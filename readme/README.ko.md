@@ -90,9 +90,9 @@ iPhone이 이 PC로 공유하면 화면 가장자리에서 카드가 흘러나�
 <summary><b>왜 USB 어댑터가 필요한가요?</b></summary>
 
 AirDrop은 Apple 고유의 Wi-Fi 링크인 AWDL로 동작하는데, Windows의 Wi-Fi 드라이버는 이를 지원하지
-않습니다. WirDrop은 일반 앱에서 Windows 내장 WinUSB 드라이버를 거쳐 랜카드를 직접 다룹니다. 커널
-드라이버를 설치하지 않으므로 Secure Boot도 켠 채로 씁니다. WirDrop을 제거하면 어댑터는 다시
-Windows가 씁니다.
+않습니다. WirDrop은 일반 앱에서 Windows 내장 WinUSB 드라이버를 거쳐 랜카드를 직접 다룹니다. 더하는
+커널 드라이버는 WireGuard의 가상 네트워크 어댑터인 [Wintun](https://www.wintun.net) 하나이고,
+서명되어 있어 Secure Boot도 켠 채로 씁니다. WirDrop을 제거하면 USB 어댑터는 다시 Windows가 씁니다.
 </details>
 
 <details>

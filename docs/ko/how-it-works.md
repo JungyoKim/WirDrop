@@ -22,7 +22,7 @@ flowchart LR
 - **usbfwd**(`crates/radio`)는 WirDrop의 사용자 모드 드라이버 wirdrop-radio로 랜카드를 다룹니다.
   Realtek 칩 두 가지를 지원합니다: ipTIME BE6500UA의 RTL8912AU(USB `0BDA:8912`)와 TP-Link
   Archer T3U Nano의 RTL8812BU(USB `2357:012E`). Windows 내장 WinUSB 드라이버와 이야기하므로
-  커널에서 도는 것이 없고 Secure Boot도 켠 채로 씁니다. 칩 초기화는 Linux
+  이 드라이버는 커널에서 돌지 않고 Secure Boot도 켠 채로 씁니다. 칩 초기화는 Linux
   [rtw89](https://github.com/torvalds/linux/tree/master/drivers/net/wireless/realtek/rtw89)와
   [rtw88](https://github.com/torvalds/linux/tree/master/drivers/net/wireless/realtek/rtw88)에서
   BSD-3-Clause로 옮겼고, Realtek의 재배포 가능한 펌웨어를 씁니다. BE6500UA는 꽂으면 먼저 Realtek

@@ -23,7 +23,7 @@ flowchart LR
 - **usbfwd** (`crates/radio`) drives the adapter with wirdrop-radio, WirDrop's user-mode driver
   for two Realtek chips: the RTL8912AU in the ipTIME BE6500UA (USB `0BDA:8912`) and the RTL8812BU
   in the TP-Link Archer T3U Nano (USB `2357:012E`). It talks to Windows' built-in WinUSB driver,
-  so nothing runs in the kernel and Secure Boot stays on. The chip bring-up is ported from Linux
+  so none of it runs in the kernel and Secure Boot stays on. The chip bring-up is ported from Linux
   [rtw89](https://github.com/torvalds/linux/tree/master/drivers/net/wireless/realtek/rtw89) and
   [rtw88](https://github.com/torvalds/linux/tree/master/drivers/net/wireless/realtek/rtw88) under
   their BSD-3-Clause license, with Realtek's redistributable firmware. The BE6500UA first shows up

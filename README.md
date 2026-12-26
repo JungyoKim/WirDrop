@@ -90,8 +90,9 @@ it's running, and the new one while it installs.
 <summary><b>Why does it need a USB adapter?</b></summary>
 
 AirDrop runs over AWDL, Apple's own Wi-Fi link, which Windows Wi-Fi drivers can't speak. WirDrop
-drives the adapter itself, from an ordinary app over Windows' built-in WinUSB driver. No kernel
-driver is installed and Secure Boot stays on. Uninstalling WirDrop gives the adapter back to
+drives the adapter itself, from an ordinary app over Windows' built-in WinUSB driver. The one
+kernel driver it adds is [Wintun](https://www.wintun.net), WireGuard's virtual network adapter,
+which is signed, so Secure Boot stays on. Uninstalling WirDrop gives the USB adapter back to
 Windows.
 </details>
 
