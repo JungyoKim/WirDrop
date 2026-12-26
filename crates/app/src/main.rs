@@ -51,3 +51,16 @@ fn main() {
         std::process::exit(1);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Windows에는 vcruntime140.dll이 없습니다: Visual C++ 재배포 패키지가 없는 PC에서도 켜지도록 C
+    /// 런타임은 실행 파일 안에 들어 있어야 합니다 (.cargo/config.toml).
+    #[test]
+    fn the_c_runtime_is_inside() {
+        let exe = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        // 거꾸로 적습니다: 바로 적으면 이 시험의 글이 걸립니다.
+        let dll: Vec<u8> = b"lld.041emitnurcv".iter().rev().copied().collect();
+        assert!(!exe.windows(dll.len()).any(|w| w.eq_ignore_ascii_case(&dll)));
+    }
+}

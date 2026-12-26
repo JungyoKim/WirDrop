@@ -1,0 +1,4 @@
+# The C runtime goes into our programs. Windows has no vcruntime140.dll of its own: a PC without the
+# Visual C++ Redistributable could not start WirDrop at all.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
