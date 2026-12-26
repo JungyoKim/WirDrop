@@ -13,6 +13,8 @@ This copy carries changes for Windows radios, under the same license:
   VHT capabilities, the country code and an infrastructure channel;
 - Block Ack as the originator (`Config::tx_addba`): an ADDBA request when bulk traffic starts,
   ADDBA response and DELBA handling, single packets as QoS data, and their counters in the
-  driver's STATS line.
+  driver's STATS line;
+- following a peer to another channel for the slots it spends there (`Config::follow`,
+  `Node::following`, `Air::tune`), and the social channel a peer uses (`Peer::social`).
 
 Test with `cargo test --manifest-path vendor/owly-awdl/Cargo.toml --features driver`.

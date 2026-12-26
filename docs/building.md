@@ -79,7 +79,10 @@ by hand (Actions → Release → Run workflow) to build everything without publi
 | `scripts` | development checks | MIT |
 | `assets` | README images | MIT |
 
-No part of WirDrop is under the GPL or the MPL. `usbfwd.exe` embeds Realtek's RTL8822B firmware
-(`crates/radio/firmware`), redistributable unmodified under Realtek's license; `stage.ps1` ships
-`crates/radio/NOTICE.md` and that license with it. iCloud for Windows is not shipped:
+No part of WirDrop is under the GPL or the MPL. `usbfwd.exe` embeds Realtek's RTL8822B and
+RTL8922A firmware (`crates/radio/firmware`), redistributable unmodified under Realtek's license;
+`stage.ps1` ships `crates/radio/NOTICE.md` and that license with it. `wintun.dll` is WireGuard's
+signed build under
+[its own license](https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt), which lets a
+program that uses it ship it unmodified. iCloud for Windows is not shipped:
 `appleid.exe` downloads it from Apple on the PC.

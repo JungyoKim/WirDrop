@@ -12,7 +12,7 @@ Windows의 Wi-Fi 드라이버는 AWDL을 할 수 없어서 WirDrop은 자체 무
 ```mermaid
 flowchart LR
     phone[iPhone] <-- "AWDL, 5 GHz 채널 149나 44" --> nano["BE6500UA 또는 T3U Nano"]
-    nano <-- "USB (WinUSB)" --> usbfwd["usbfwd (wirdrop-radio)<br/>RTL8912AU와 RTL8822BU 드라이버: 하드웨어 ACK와<br/>Block Ack, A-MPDU, 수신 재정렬, TCP ACK 조절"]
+    nano <-- "USB (WinUSB)" --> usbfwd["usbfwd (wirdrop-radio)<br/>RTL8912AU와 RTL8812BU 드라이버: 하드웨어 ACK와<br/>Block Ack, A-MPDU, 수신 재정렬, TCP ACK 조절"]
     usbfwd <-- "루프백 UDP" --> node["owly-awdl<br/>AWDL 노드"]
     node <-- "IPv6" --> awdl0["Wintun 어댑터 awdl0"]
     awdl0 <--> tcp["Windows TCP/IP"]
@@ -32,14 +32,16 @@ flowchart LR
   awdl0이라는 [Wintun](https://www.wintun.net) 어댑터 사이에서 돌리고, 그렇게 생긴 IPv6 링크
   위에서 owly의 AirDrop 보내기와 받기를 돌립니다.
 - **WirDrop.exe**(`crates/app`)는 트레이 앱, 엔진, 업데이트를 맡습니다. 엔진은 WirDropEngine
-  서비스에서 돌기 때문에 시작할 때마다 관리자 권한을 묻지 않습니다. 서비스의 권한은 무선 랜카드와
-  awdl0, 방화벽 규칙에만 쓰고, 파일은 로그인한 사용자의 권한으로 읽고 씁니다
+  서비스에서 돌기 때문에 시작할 때마다 관리자 권한을 묻지 않습니다. 서비스의 권한은 꼭 필요한
+  곳에만 씁니다: 무선 랜카드, awdl0, 방화벽 규칙, Bluetooth 광고, 트레이 앱과의 연결, 업데이트
+  설치. 파일은 로그인한 사용자의 권한으로 읽고 씁니다
   (`crates/wirdrop/src/rights.rs`).
 - **아일랜드**(`crates/island`)는 Windows.UI.Composition과 Direct2D로 카드를 그립니다. 윤곽은
   합성기의 애니메이션이고 내용은 바뀔 때만 다시 그리므로, 움직이는 동안에도 거의 자원을 쓰지
   않습니다. 글꼴은 Pretendard, 아이콘은 Framework7 Icons입니다.
 - **메뉴**(`crates/menu`, `crates/shell`)는 트레이 아이콘과 기기 목록의 WinUI 3 메뉴, 그리고
-  파일 탐색기 메뉴의 AirDrop 항목 뒤에 있는 DLL입니다.
+  파일 탐색기 메뉴의 AirDrop 항목 뒤에 있는 DLL입니다. 메뉴에는 Windows App Runtime 2가
+  필요합니다. 없으면 트레이 아이콘은 단순한 메뉴로 대신하고, 기기 목록은 열리지 않습니다.
 
 ## Apple ID
 
@@ -82,7 +84,7 @@ Apple 기기들이 AirDrop으로 만나는 채널은 나라에 따라 149이거�
 | 방향 | 걸린 시간 |
 |---|---|
 | iPhone → PC | 22.2~24.5초 (51~57 MB/s) |
-| PC → iPhone | 15.7~20.5초 (61~80 MB/s, 대개 76~80), iPhone은 1초 안에 수락 |
+| PC → iPhone | 15.7~20.5초 (61~80 MB/s, 대개 67~75), iPhone은 1초 안에 수락 |
 
 그동안 WirDrop(usbfwd와 엔진을 합쳐)은 받을 때 CPU 코어 하나의 70~85%, 보낼 때 20~30%를 씁니다.
 작업 관리자에서는 24스레드 CPU의 약 3%와 1%로 보입니다.

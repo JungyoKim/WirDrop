@@ -1,5 +1,5 @@
-//! 이 PC의 Bluetooth: 꺼져 있으면 받는 기기를 깨우는 광고(wirdrop::ble)가 나가지 않아, 화면이 켜진
-//! iPhone도 찾지 못합니다. 엔진은 서비스라 사용자의 라디오를 바꿀 수 없으므로 트레이가 보고 켭니다.
+//! 이 PC의 Bluetooth: 꺼져 있으면 받는 기기를 깨우는 광고(wirdrop::ble)가 나가지 않아, AirDrop이
+//! 이미 깨어 있는 iPhone만 찾습니다. 엔진은 서비스라 사용자의 라디오를 바꿀 수 없으므로 트레이가 보고 켭니다.
 //! 부르는 동안 막으니 따로 스레드에서 부르세요.
 use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
 use windows::core::Result;

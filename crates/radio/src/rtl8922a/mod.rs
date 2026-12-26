@@ -1,5 +1,6 @@
 //! Realtek RTL8912AU (RTL8922A 계열, Wi-Fi 7) USB 어댑터, 예: ipTIME BE6500UA. Linux rtw89에서
-//! BSD-3-Clause로 옮기는 중입니다 (NOTICE.md): 지금은 USB 3 전환, 전원 켜기, eFuse, 펌웨어 내려받기.
+//! BSD-3-Clause로 옮겼습니다 (NOTICE.md): USB 3 전환, 전원 켜기, eFuse, 펌웨어 내려받기부터 채널과
+//! 보정(RFK), 송신 전력, 보내기와 받기, 채널 따라가기까지.
 //! 레지스터 주소는 24비트이고, 제조사 요청의 wValue/wIndex로 나뉘어 갑니다 ([Usb::read_wide]).
 use std::io;
 use std::sync::Mutex;

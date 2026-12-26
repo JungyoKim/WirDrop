@@ -21,6 +21,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 This license covers the repository's own code. crates/radio/ also carries code
-ported from Linux rtw88 under the BSD-3-Clause license, and Realtek's
-redistributable RTL8822B firmware (crates/radio/NOTICE.md). vendor/owly-awdl and
+ported from Linux rtw88 and rtw89 under the BSD-3-Clause license, and Realtek's
+redistributable RTL8822B and RTL8922A firmware (crates/radio/NOTICE.md). vendor/owly-awdl and
 vendor/owly-airdrop keep their own MIT licenses.

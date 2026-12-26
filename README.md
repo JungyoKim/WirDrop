@@ -70,6 +70,9 @@ Mac. Optional, and your password is never stored.
   WirDrop's AirDrop radio while it's plugged in, so your usual Wi-Fi keeps the internet. You don't
   need the adapter's own driver.
 - An iPhone or iPad with AirDrop
+- The **Windows App Runtime 2**, for the device list and the tray menu. Windows apps such as Photos
+  and Snipping Tool bring it with their updates, so yours probably has it. If choosing AirDrop in File
+  Explorer opens nothing, install it [from Microsoft](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads).
 
 ## Get started
 
@@ -100,7 +103,7 @@ Windows.
 <summary><b>How fast is it?</b></summary>
 
 With the iPhone a metre away, the BE6500UA talks Wi-Fi 6 both ways and moves a 1.26 GB video to
-the PC in about 23 seconds (54 MB/s) and back in about 16 seconds (78 MB/s). The T3U Nano sends
+the PC in about 23 seconds (54 MB/s) and back in about 18 seconds (70 MB/s). The T3U Nano sends
 an 80 MB video in about 3 seconds either way (22 to 26 MB/s). See
 [How it works](docs/how-it-works.md#speed).
 </details>
@@ -150,7 +153,8 @@ anywhere: look inside, then attach it to an [issue](https://github.com/JungyoKim
 
 [owly](https://github.com/t4t5/owly) by t4t5 implements AWDL and AirDrop, and
 [omdrop-windows](https://github.com/ZyphrZero/omdrop-windows) first ported it to Windows. The radio
-driver is ported from Linux [rtw88](https://github.com/torvalds/linux/tree/master/drivers/net/wireless/realtek/rtw88),
+driver is ported from Linux [rtw89](https://github.com/torvalds/linux/tree/master/drivers/net/wireless/realtek/rtw89) and
+[rtw88](https://github.com/torvalds/linux/tree/master/drivers/net/wireless/realtek/rtw88),
 and OpenIPC's [devourer](https://github.com/OpenIPC/devourer) showed that a user-mode Realtek
 driver could work. [Wintun](https://www.wintun.net) carries the network, and
 [TranslucentTB](https://github.com/TranslucentTB/TranslucentTB)'s tray menu is the model for
@@ -161,4 +165,6 @@ SideStore and pypush.
 ## License
 
 MIT, see [LICENSE](LICENSE). The radio driver also carries BSD-3-Clause code from rtw88 and
-Realtek's firmware under its own license; see [crates/radio/NOTICE.md](crates/radio/NOTICE.md).
+rtw89, and Realtek's firmware under its own license; see
+[crates/radio/NOTICE.md](crates/radio/NOTICE.md). `wintun.dll` comes with WirDrop under
+[WireGuard's license](https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt).

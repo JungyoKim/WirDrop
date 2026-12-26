@@ -2,7 +2,7 @@
 <!--
   WirDrop.ContextMenu: a sparse package (no files of its own besides the logos) that gives
   wirdrop_shell.dll a place in File Explorer's Windows 11 menu. stage.ps1 packs it with makeappx;
-  WirDrop.exe -setup -menu on registers it with Add-AppxPackage -ExternalLocation pointing at the
+  WirDrop.exe's setup, with its menu option on, registers it with Add-AppxPackage -ExternalLocation pointing at the
   folder WirDrop.exe is in. It isn't signed: the OID in Publisher marks it as unsigned, which
   Windows 11 registers with -AllowUnsigned when an administrator does it (a COM server is an
   executable activation), so there's no certificate to trust or keep secret.

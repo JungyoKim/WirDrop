@@ -76,7 +76,10 @@ wirdrop-cli send .\photo.jpg --to iPhone
 | `scripts` | 개발용 점검 | MIT |
 | `assets` | README 이미지 | MIT |
 
-GPL이나 MPL이 적용되는 부분은 없습니다. `usbfwd.exe`에는 Realtek의 RTL8822B 펌웨어
-(`crates/radio/firmware`, Realtek 라이선스로 수정 없이 재배포 가능)가 들어 있고, `stage.ps1`이
-`crates/radio/NOTICE.md`와 그 라이선스를 함께 넣습니다. iCloud for Windows는 배포물에 넣지 않고,
+GPL이나 MPL이 적용되는 부분은 없습니다. `usbfwd.exe`에는 Realtek의 RTL8822B와
+RTL8922A 펌웨어(`crates/radio/firmware`, Realtek 라이선스로 수정 없이 재배포 가능)가 들어 있고,
+`stage.ps1`이 `crates/radio/NOTICE.md`와 그 라이선스를 함께 넣습니다. `wintun.dll`은 WireGuard가
+서명해 배포하는 파일로, 이를 쓰는 프로그램에 수정 없이 함께 넣을 수 있는
+[자체 라이선스](https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt)가 적용됩니다.
+iCloud for Windows는 배포물에 넣지 않고,
 `appleid.exe`가 PC에서 Apple로부터 받습니다.

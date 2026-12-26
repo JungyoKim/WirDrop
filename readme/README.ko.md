@@ -70,6 +70,9 @@ iPhone이 이 PC로 공유하면 화면 가장자리에서 카드가 흘러나�
   WirDrop의 AirDrop 전용 무선이 되므로, 인터넷은 평소 쓰던 Wi-Fi로 그대로 합니다. 랜카드 자체
   드라이버는 설치하지 않아도 됩니다.
 - AirDrop을 쓰는 iPhone이나 iPad
+- 기기 목록과 트레이 메뉴에 쓰는 **Windows App Runtime 2**. 사진, 캡처 도구 같은 Windows 앱이
+  업데이트하면서 함께 설치하므로 이미 있을 가능성이 높습니다. 탐색기에서 AirDrop을 골라도 아무것도
+  열리지 않으면 [Microsoft에서](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) 받아 설치하세요.
 
 ## 시작하기
 
@@ -99,7 +102,7 @@ AirDrop은 Apple 고유의 Wi-Fi 링크인 AWDL로 동작하는데, Windows의 W
 <summary><b>얼마나 빠른가요?</b></summary>
 
 BE6500UA는 양방향 모두 Wi-Fi 6로 주고받습니다. 1 m 거리의 iPhone과 1.26 GB 영상을 PC로 받는 데
-약 23초(54 MB/s), 보내는 데 약 16초(78 MB/s)가 걸립니다. T3U Nano로는 80 MB 영상이 양방향 모두
+약 23초(54 MB/s), 보내는 데 약 18초(70 MB/s)가 걸립니다. T3U Nano로는 80 MB 영상이 양방향 모두
 약 3초(22~26 MB/s)입니다.
 [동작 원리](../docs/ko/how-it-works.md#속도)를 보세요.
 </details>
@@ -148,7 +151,8 @@ Space로 누르고, Esc로 돌아갑니다. 화면 읽기 프로그램은 UI Aut
 
 AWDL과 AirDrop은 t4t5의 [owly](https://github.com/t4t5/owly)가 구현했고,
 [omdrop-windows](https://github.com/ZyphrZero/omdrop-windows)가 처음 Windows로 옮겼습니다. 무선
-드라이버는 Linux [rtw88](https://github.com/torvalds/linux/tree/master/drivers/net/wireless/realtek/rtw88)에서
+드라이버는 Linux [rtw89](https://github.com/torvalds/linux/tree/master/drivers/net/wireless/realtek/rtw89)와
+[rtw88](https://github.com/torvalds/linux/tree/master/drivers/net/wireless/realtek/rtw88)에서
 옮겼고, OpenIPC의 [devourer](https://github.com/OpenIPC/devourer)가 사용자 모드 Realtek 드라이버가
 가능함을 보여 주었습니다. 네트워크는 [Wintun](https://www.wintun.net)이 맡고, 트레이 메뉴는
 [TranslucentTB](https://github.com/TranslucentTB/TranslucentTB)를 본보기로 삼았습니다. 이 모두는
@@ -157,6 +161,7 @@ AWDL과 AirDrop은 t4t5의 [owly](https://github.com/t4t5/owly)가 구현했고,
 
 ## 라이선스
 
-MIT입니다. [LICENSE](../LICENSE)를 보세요. 무선 드라이버에는 rtw88의 BSD-3-Clause 코드와 자체
-라이선스의 Realtek 펌웨어가 함께 들어 있습니다. [crates/radio/NOTICE.md](../crates/radio/NOTICE.md)를
-보세요.
+MIT입니다. [LICENSE](../LICENSE)를 보세요. 무선 드라이버에는 rtw88과 rtw89의 BSD-3-Clause
+코드와 자체 라이선스의 Realtek 펌웨어가 함께 들어 있습니다.
+[crates/radio/NOTICE.md](../crates/radio/NOTICE.md)를 보세요. 함께 설치되는 `wintun.dll`에는
+[WireGuard의 라이선스](https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt)가 적용됩니다.

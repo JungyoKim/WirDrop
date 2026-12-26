@@ -17,7 +17,7 @@ with -AllowUnsigned, as an administrator.
 #>
 param(
     [Parameter(Mandatory)] [string] $Out,
-    # Folder with another usbfwd.exe to use instead of the one built from radio/. Optional.
+    # Folder with another usbfwd.exe to use instead of the one built from crates/radio. Optional.
     [string] $Usbfwd,
     # wintun.dll (amd64) from wintun.net.
     [Parameter(Mandatory)] [string] $Wintun,
@@ -85,7 +85,7 @@ Copy-Changed "$release\WirDrop.exe" $Out
 Copy-Changed "$release\wirdrop_shell.dll" $Out
 Copy-Changed (Join-Path $(if ($Usbfwd) { $Usbfwd } else { $release }) 'usbfwd.exe') $Out
 Copy-Changed $Wintun (Join-Path $Out 'wintun.dll')
-# Licenses: ours, and the notices the BSD-3-Clause rtw88 port and Realtek's firmware ask for.
+# Licenses: ours, and the notices the BSD-3-Clause rtw88 and rtw89 ports and Realtek's firmware ask for.
 Copy-Changed (Join-Path $root 'LICENSE') (Join-Path $Out 'LICENSE.txt')
 Copy-Changed (Join-Path $root 'crates\radio\NOTICE.md') (Join-Path $Out 'NOTICE-radio.md')
 Copy-Changed (Join-Path $root 'crates\radio\firmware\LICENCE.rtlwifi_firmware.txt') $Out

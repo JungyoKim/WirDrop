@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
-description = "A Dynamic Island for Windows: a black pill at the top of the screen, animated by the compositor"
+description = "A Dynamic Island for Windows: a black pill at the edge of the screen, animated by the compositor"
 repository = "https://github.com/JungyoKim/WirDrop"
 publish = false
 

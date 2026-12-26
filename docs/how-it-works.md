@@ -13,7 +13,7 @@ AWDL, so WirDrop brings its own radio.
 ```mermaid
 flowchart LR
     phone[iPhone] <-- "AWDL, 5 GHz channel 149 or 44" --> nano["BE6500UA or T3U Nano"]
-    nano <-- "USB (WinUSB)" --> usbfwd["usbfwd (wirdrop-radio)<br/>RTL8912AU and RTL8822BU driver: ACK and Block Ack<br/>in hardware, A-MPDU, RX reordering, TCP ACK pacing"]
+    nano <-- "USB (WinUSB)" --> usbfwd["usbfwd (wirdrop-radio)<br/>RTL8912AU and RTL8812BU driver: ACK and Block Ack<br/>in hardware, A-MPDU, RX reordering, TCP ACK pacing"]
     usbfwd <-- "loopback UDP" --> node["owly-awdl<br/>AWDL node"]
     node <-- "IPv6" --> awdl0["Wintun adapter awdl0"]
     awdl0 <--> tcp["Windows TCP/IP"]
@@ -33,14 +33,17 @@ flowchart LR
   radio and a [Wintun](https://www.wintun.net) adapter named awdl0, and owly's AirDrop sender and
   receiver over the resulting IPv6 link.
 - **WirDrop.exe** (`crates/app`) is the tray app, the engine and the updater. The engine runs in
-  the WirDropEngine service, so there's no administrator prompt each time it starts. The service's
-  own rights go to the adapter, awdl0 and the firewall rules only; your files are read and written
+  the WirDropEngine service, so there's no administrator prompt each time it starts. The service
+  uses its own rights only where they're needed: the adapter, awdl0, the firewall rules, the
+  Bluetooth advert, reaching the tray app and installing updates. Your files are read and written
   with your rights (`crates/wirdrop/src/rights.rs`).
 - **The island** (`crates/island`) draws its cards with Windows.UI.Composition and Direct2D: the
   outline is a compositor animation and the content is redrawn only when it changes, so it costs
   almost nothing while it moves. Text is Pretendard and icons are Framework7 Icons.
 - **The menus** (`crates/menu`, `crates/shell`) are WinUI 3 menus for the tray icon and the device
-  list, and the DLL behind the AirDrop entry in File Explorer's menu.
+  list, and the DLL behind the AirDrop entry in File Explorer's menu. The menus need the
+  Windows App Runtime 2. Without it the tray icon falls back to a plain menu, and the device list
+  can't open.
 
 ## Apple ID
 
@@ -86,7 +89,7 @@ use Wi-Fi 6 (HE, two streams, 80 MHz):
 | Direction | Time |
 |---|---|
 | iPhone → PC | 22.2 to 24.5 s (51 to 57 MB/s) |
-| PC → iPhone | 15.7 to 20.5 s (61 to 80 MB/s, usually 76 to 80); the iPhone accepts within a second |
+| PC → iPhone | 15.7 to 20.5 s (61 to 80 MB/s, usually 67 to 75); the iPhone accepts within a second |
 
 While it does, WirDrop (usbfwd and the engine together) keeps 70 to 85% of one CPU core busy
 receiving and 20 to 30% sending, which Task Manager shows as about 3% and 1% of a 24-thread CPU.
