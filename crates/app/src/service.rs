@@ -75,6 +75,7 @@ fn service_main(args: Vec<OsString>) {
     report(ServiceState::Running, 0);
     // 앞선 업데이트가 남긴 것: 옆으로 비켜 둔 파일들 (아무도 잡고 있지 않을 때).
     crate::update::tidy(&install_dir());
+    crate::win::list_version(crate::update::CURRENT);
     // 사용자가 없으면 (막 로그아웃했을 때) 할 일도, 로그를 둘 곳도 없습니다: 까닭은 종료 코드로 남깁니다.
     if let Err(e) = user {
         report(ServiceState::Stopped, e.raw_os_error().map_or(1, |e| e as u32));

@@ -166,6 +166,25 @@ pub fn version() -> String {
     format!("{} ({}.{patch})", text(w!("DisplayVersion")), text(w!("CurrentBuildNumber")))
 }
 
+/// 설치 프로그램이 Windows의 "설치된 앱"에 만든 항목 (packaging/installer/WirDrop.iss의 AppId).
+const LISTED: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{CB92A120-402F-4DA5-886C-E97B51B04397}_is1";
+
+/// "설치된 앱"의 버전을 지금 버전으로 맞춥니다. 업데이트는 설치 프로그램 없이 파일만 바꾸므로 그대로
+/// 두면 처음 설치한 버전이 남고, 그 값을 읽는 winget이 이미 있는 버전으로 업데이트하라고 합니다.
+/// 관리자 권한이 필요합니다. 설치 프로그램으로 깔지 않았으면 항목이 없고, 만들지도 않습니다.
+pub fn list_version(version: &str) {
+    if let Ok(key) = windows_registry::LOCAL_MACHINE.options().read().write().open(LISTED) {
+        relist(&key, version);
+    }
+}
+
+fn relist(key: &windows_registry::Key, version: &str) {
+    const NAME: &str = "DisplayVersion";
+    if key.get_string(NAME).is_ok_and(|v| v != version) {
+        let _ = key.set_string(NAME, version);
+    }
+}
+
 /// 콘솔 창 없는 명령.
 pub fn hidden(program: &str) -> Command {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -393,4 +412,21 @@ pub fn kill_running(exe: &Path) -> usize {
         let _ = CloseHandle(snap);
     }
     ended
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_update_corrects_the_listed_version_and_adds_none() {
+        let path = format!(r"Software\WirDrop-test-{}", std::process::id());
+        let key = windows_registry::CURRENT_USER.create(&path).unwrap();
+        relist(&key, "0.3.1");
+        assert!(key.get_string("DisplayVersion").is_err());
+        key.set_string("DisplayVersion", "0.3.0").unwrap();
+        relist(&key, "0.3.1");
+        assert_eq!(key.get_string("DisplayVersion").unwrap(), "0.3.1");
+        windows_registry::CURRENT_USER.remove_tree(&path).unwrap();
+    }
 }
