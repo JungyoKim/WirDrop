@@ -193,24 +193,6 @@ pub fn hidden(program: &str) -> Command {
     c
 }
 
-/// WinUI는 그리는 그래픽 어댑터와 다른 어댑터가 맡은 화면에서 메뉴의 바뀌는 글자를 잘못 그립니다:
-/// 앞의 내용 조각이 비쳐 보입니다 (NVIDIA 카드가 내장 Intel GPU의 화면에 그릴 때 보였고, Intel로
-/// 그리면 두 화면 모두 바르게 나옵니다). 화면이 여러 어댑터에 붙어 있으면, 사용자가 직접 고르지
-/// 않았다면 (설정: 시스템 > 디스플레이 > 그래픽) WirDrop은 Windows에 절전(내장) 어댑터를 청합니다.
-/// Windows는 프로세스가 첫 그래픽 장치를 만들 때 이를 읽으므로 메뉴와 아일랜드보다 먼저 합니다.
-pub fn prefer_power_saving_gpu() {
-    if display_adapters() < 2 {
-        return;
-    }
-    let Ok(key) = windows_registry::CURRENT_USER.create(r"Software\Microsoft\DirectX\UserGpuPreferences") else {
-        return;
-    };
-    let exe = crate::paths::exe().display().to_string();
-    if key.get_string(&exe).is_err() && key.set_string(&exe, "GpuPreference=1;").is_ok() {
-        tracing::info!("graphics: the power-saving adapter, for menus that come out right on every screen");
-    }
-}
-
 /// 이 프로세스를 Windows의 전력 조절(EcoQoS)에서 뺍니다. 창 없는 엔진 서비스는 뒤쪽 일로 보여 효율
 /// 코어와 낮은 클럭에 놓일 수 있고(배터리로 도는 노트북에서 특히), 패킷마다 스레드 몇 개를 거치는
 /// 전송은 그만큼 늦어집니다.
@@ -236,29 +218,6 @@ pub fn full_speed() {
     if let Err(e) = r {
         tracing::warn!("power throttling: {e}");
     }
-}
-
-/// 데스크톱에 화면이 붙은 그래픽 어댑터 수.
-fn display_adapters() -> usize {
-    use windows::Win32::Graphics::Gdi::{DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, DISPLAY_DEVICEW, EnumDisplayDevicesW};
-    let mut adapters = Vec::new();
-    for i in 0.. {
-        let mut device = DISPLAY_DEVICEW {
-            cb: size_of::<DISPLAY_DEVICEW>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: 호출에 맞는 크기의 구조체.
-        if !unsafe { EnumDisplayDevicesW(PCWSTR::null(), i, &mut device, 0) }.as_bool() {
-            break;
-        }
-        if device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP == DISPLAY_DEVICE_ATTACHED_TO_DESKTOP {
-            let id = &device.DeviceID;
-            adapters.push(String::from_utf16_lossy(&id[..id.iter().position(|&c| c == 0).unwrap_or(id.len())]));
-        }
-    }
-    adapters.sort();
-    adapters.dedup();
-    adapters.len()
 }
 
 /// 파일, 폴더, URL을 기본 앱으로 엽니다.

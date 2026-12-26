@@ -107,7 +107,9 @@ fn d3d(kind: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
 }
 
 fn d2d_device(factory: &ID2D1Factory1) -> Result<ID2D1Device> {
-    let device = d3d(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| d3d(D3D_DRIVER_TYPE_WARP))?;
+    // 카드는 바뀔 때만 작게 그리고 움직임은 합성기가 하므로 CPU로 그립니다 (WARP): GPU 드라이버를
+    // 올리면 메모리를 49 MB 더 쥡니다 (12 MB와 61 MB).
+    let device = d3d(D3D_DRIVER_TYPE_WARP).or_else(|_| d3d(D3D_DRIVER_TYPE_HARDWARE))?;
     let dxgi: IDXGIDevice = device.cast()?;
     unsafe { factory.CreateDevice(&dxgi) }
 }

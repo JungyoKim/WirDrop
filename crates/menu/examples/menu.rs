@@ -1,10 +1,12 @@
-//! 트레이 앱의 메뉴를 견본 상태로 열고 고른 것을 찍습니다: cargo run -p wirdrop-menu --example demo [x y]
+//! 트레이 앱의 메뉴를 견본 상태로 열고 고른 것을 찍습니다: cargo run -p wirdrop-menu --example menu [x y]
 //!
 //! MENU_SHARE=1이면 탐색기에서 보낼 때 뜨는 기기 메뉴를, MENU_RENAME=1이면 이름 입력칸을 엽니다.
 //! WIRDROP_LANG=ko|en으로 문구의 언어를 정하고, MENU_IGPU=1이면 트레이 앱처럼 절전 GPU를 씁니다.
 //! 문구와 아이콘은 WirDrop(app/src/tray/menu.rs)의 것과 같고, 이름과 경로는 견본입니다.
 use std::time::Duration;
 
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 use wirdrop_menu::{Entry, Menu};
 
 // Segoe Fluent Icons.
@@ -147,36 +149,38 @@ fn share(state: Share) -> Vec<Entry> {
 }
 
 fn main() {
-    // MENU_IGPU=1: 트레이 앱처럼 시작할 때 이 프로그램에 절전 GPU를 정합니다.
-    if std::env::var("MENU_IGPU").is_ok() {
-        let exe = std::env::current_exe().unwrap().display().to_string();
-        let key = windows_registry::CURRENT_USER
-            .create(r"Software\Microsoft\DirectX\UserGpuPreferences")
-            .unwrap();
-        key.set_string(&exe, "GpuPreference=1;").unwrap();
+    // MENU_THEME=dark|light: 작업 표시줄과 다른 테마로 봅니다.
+    if let Ok(theme) = std::env::var("MENU_THEME") {
+        wirdrop_menu::force_theme(theme == "light");
     }
     // SAFETY: 창이 생기기 전.
     unsafe {
-        windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let menu = Menu::start(move |key| {
         let _ = tx.send(key);
     })
-    .expect("WinUI");
+    .expect("the menu thread");
     // SAFETY: 평범한 치수 조회.
-    let (w, h) = unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
-        (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN))
-    };
-    // demo [x y]: 열 자리(물리 픽셀).
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    // menu [x y]: 열 자리(물리 픽셀).
     let at: Vec<i32> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
     let (x, y) = match at[..] {
         [x, y] => (x, y),
         _ => (w - 160, h - 24),
     };
-    // 트레이 앱에서처럼: 첫 메뉴가 열릴 때 아일랜드는 이미 오래전에 떠 있습니다.
-    std::thread::sleep(Duration::from_millis(1500));
+    // MENU_IDLE=횟수: 메모리를 재도록 2초마다 메뉴를 그만큼 여닫고 가만히 있습니다.
+    if let Ok(times) = std::env::var("MENU_IDLE") {
+        for _ in 0..times.parse().unwrap_or(1) {
+            std::thread::sleep(Duration::from_secs(2));
+            menu.show_tagged(x, y, tray(), 1);
+            std::thread::sleep(Duration::from_secs(2));
+            menu.close(1);
+        }
+        std::thread::sleep(Duration::from_secs(30));
+        return;
+    }
     if std::env::var("MENU_SHARE").is_ok() {
         // 점을 가운데로 열고, 기기가 오가는 대로 바뀝니다.
         menu.show_centred(x, y, share(Share::Looking), 7);
@@ -199,7 +203,17 @@ fn main() {
         }
         return;
     }
-    menu.show(x, y, tray());
+    // MENU_TALL=1: 화면보다 긴 메뉴.
+    let entries = if std::env::var("MENU_TALL").is_ok() {
+        let rows = (1..=90).map(|i| Entry::item(format!("row:{i}"), format!("{i}번째 줄")));
+        std::iter::once(Entry::label("긴 메뉴").handle())
+            .chain([Entry::separator()])
+            .chain(rows)
+            .collect()
+    } else {
+        tray()
+    };
+    menu.show(x, y, entries);
     match rx.recv_timeout(Duration::from_secs(25)) {
         Ok(key) => println!("picked {key}"),
         Err(_) => println!("nothing picked"),

@@ -59,7 +59,7 @@ wirdrop-cli send .\photo.jpg --to iPhone
 - 8 GiB부터는 CPIO 대신 ZIP으로 묶어 주고받습니다. 이 테스트는 임시 폴더에 17 GB가 필요해 따로
   돌립니다: `cargo test -p wirdrop --release --test loopback over_8_gib -- --ignored --nocapture`.
 - 데모는 무선 없이 아일랜드의 모든 카드와 메뉴를 보여 줍니다:
-  `cargo run -p wirdrop-island --example demo gallery`, `cargo run -p wirdrop-menu --example demo`.
+  `cargo run -p wirdrop-island --example demo gallery`, `cargo run -p wirdrop-menu --example menu`.
 
 ## 저장소
 
@@ -69,7 +69,8 @@ wirdrop-cli send .\photo.jpg --to iPhone
 | `crates/radio` | 어댑터 드라이버 wirdrop-radio와 `usbfwd` | MIT, rtw88과 rtw89의 BSD-3-Clause 코드 포함 ([NOTICE](../../crates/radio/NOTICE.md)) |
 | `crates/app` | `WirDrop.exe`: 트레이 앱, 엔진, 서비스, 업데이트 | MIT |
 | `crates/island` | 아일랜드 (Windows.UI.Composition, Direct2D) | MIT; `assets/`의 Pretendard(OFL), Framework7 Icons(MIT) |
-| `crates/menu`, `crates/shell` | WinUI 3 메뉴와 탐색기 메뉴의 DLL | MIT |
+| `crates/menu` | WinUI 3의 것처럼 그린 메뉴 (Windows.UI.Composition, Direct2D) | MIT, WinUI의 MIT 코드에서 옮긴 값 포함 ([NOTICE](../../crates/menu/NOTICE.md)) |
+| `crates/shell` | 탐색기 메뉴의 DLL | MIT |
 | `crates/appleid`, `crates/appleid-anisette` | Apple ID 로그인과 32비트 도우미 | MIT |
 | `vendor/owly-awdl`, `vendor/owly-airdrop` | owly (바꾼 내용은 각 README에) | MIT |
 | `packaging` | 파일 모으기, 설치 프로그램, 탐색기 메뉴 패키지, winget 매니페스트 | MIT |

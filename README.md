@@ -70,9 +70,6 @@ Mac. Optional, and your password is never stored.
   WirDrop's AirDrop radio while it's plugged in, so your usual Wi-Fi keeps the internet. You don't
   need the adapter's own driver.
 - An iPhone or iPad with AirDrop
-- The **Windows App Runtime 2**, for the device list and the tray menu. Windows apps such as Photos
-  and Snipping Tool bring it with their updates, so yours probably has it. If choosing AirDrop in File
-  Explorer opens nothing, install it [from Microsoft](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads).
 
 ## Get started
 
@@ -166,5 +163,6 @@ SideStore and pypush.
 
 MIT, see [LICENSE](LICENSE). The radio driver also carries BSD-3-Clause code from rtw88 and
 rtw89, and Realtek's firmware under its own license; see
-[crates/radio/NOTICE.md](crates/radio/NOTICE.md). `wintun.dll` comes with WirDrop under
-[WireGuard's license](https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt).
+[crates/radio/NOTICE.md](crates/radio/NOTICE.md). The menus use measurements from Microsoft's
+MIT-licensed WinUI ([crates/menu/NOTICE.md](crates/menu/NOTICE.md)). `wintun.dll` comes with WirDrop
+under [WireGuard's license](https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt).

@@ -189,8 +189,8 @@ fn paths(items: &Ref<IShellItemArray>) -> Vec<String> {
 }
 
 /// WirDrop.exe를 인자와 함께 우리 패키지 밖에서 시작합니다. 이 DLL은 패키지의 COM 대리 프로세스에서
-/// 돌고, 거기서 패키지 폴더의 프로세스를 띄우면 패키지 정체성을 물려받습니다: 그러면 WirDrop의
-/// WinUI 메뉴가 Windows App SDK 부트스트랩을 건너뛰고 실패합니다.
+/// 돌고, 거기서 패키지 폴더의 프로세스를 띄우면 패키지 정체성을 물려받습니다. 트레이 앱은 어디서
+/// 켜든 같은 조건에서 돌아야 합니다.
 fn launch(args: &str) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{

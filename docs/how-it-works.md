@@ -40,10 +40,12 @@ flowchart LR
 - **The island** (`crates/island`) draws its cards with Windows.UI.Composition and Direct2D: the
   outline is a compositor animation and the content is redrawn only when it changes, so it costs
   almost nothing while it moves. Text is Pretendard and icons are Framework7 Icons.
-- **The menus** (`crates/menu`, `crates/shell`) are WinUI 3 menus for the tray icon and the device
-  list, and the DLL behind the AirDrop entry in File Explorer's menu. The menus need the
-  Windows App Runtime 2. Without it the tray icon falls back to a plain menu, and the device list
-  can't open.
+- **The menus** (`crates/menu`) of the tray icon and the device list look and behave like WinUI 3's,
+  but WirDrop draws them itself, the way it draws the island. The sizes, colours and timing come from
+  WinUI's source and were compared with the real one pixel by pixel. WinUI 3 would need the 125 MB
+  Windows App Runtime and hold 65 MB of memory for one menu; these need nothing installed and take
+  about 12 MB while open.
+- **File Explorer's menu** gets its AirDrop entry from a small DLL (`crates/shell`).
 
 ## Apple ID
 

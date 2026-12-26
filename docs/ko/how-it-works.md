@@ -39,9 +39,12 @@ flowchart LR
 - **아일랜드**(`crates/island`)는 Windows.UI.Composition과 Direct2D로 카드를 그립니다. 윤곽은
   합성기의 애니메이션이고 내용은 바뀔 때만 다시 그리므로, 움직이는 동안에도 거의 자원을 쓰지
   않습니다. 글꼴은 Pretendard, 아이콘은 Framework7 Icons입니다.
-- **메뉴**(`crates/menu`, `crates/shell`)는 트레이 아이콘과 기기 목록의 WinUI 3 메뉴, 그리고
-  파일 탐색기 메뉴의 AirDrop 항목 뒤에 있는 DLL입니다. 메뉴에는 Windows App Runtime 2가
-  필요합니다. 없으면 트레이 아이콘은 단순한 메뉴로 대신하고, 기기 목록은 열리지 않습니다.
+- **메뉴**(`crates/menu`)는 트레이 아이콘과 기기 목록의 메뉴입니다. 모양과 동작은 WinUI 3의
+  메뉴와 같지만 아일랜드처럼 WirDrop이 직접 그립니다. 치수와 색, 움직이는 시간은 WinUI의 소스에서
+  옮기고 실제 WinUI 메뉴와 픽셀로 견주었습니다. WinUI 3를 쓰면 125 MB짜리 Windows App Runtime을
+  설치해야 하고 메뉴 하나에 메모리 65 MB를 쥐지만, 이 메뉴는 따로 설치할 것이 없고 열려 있는
+  동안에도 12 MB쯤만 씁니다.
+- **파일 탐색기 메뉴**의 AirDrop 항목은 작은 DLL(`crates/shell`)이 넣습니다.
 
 ## Apple ID
 

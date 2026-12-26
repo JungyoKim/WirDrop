@@ -85,9 +85,11 @@ Copy-Changed "$release\WirDrop.exe" $Out
 Copy-Changed "$release\wirdrop_shell.dll" $Out
 Copy-Changed (Join-Path $(if ($Usbfwd) { $Usbfwd } else { $release }) 'usbfwd.exe') $Out
 Copy-Changed $Wintun (Join-Path $Out 'wintun.dll')
-# Licenses: ours, and the notices the BSD-3-Clause rtw88 and rtw89 ports and Realtek's firmware ask for.
+# Licenses: ours, and the notices the BSD-3-Clause rtw88 and rtw89 ports and Realtek's firmware ask for,
+# and WinUI's, whose measurements the menus use.
 Copy-Changed (Join-Path $root 'LICENSE') (Join-Path $Out 'LICENSE.txt')
 Copy-Changed (Join-Path $root 'crates\radio\NOTICE.md') (Join-Path $Out 'NOTICE-radio.md')
+Copy-Changed (Join-Path $root 'crates\menu\NOTICE.md') (Join-Path $Out 'NOTICE-menu.md')
 Copy-Changed (Join-Path $root 'crates\radio\firmware\LICENCE.rtlwifi_firmware.txt') $Out
 Copy-Changed "$release\appleid.exe" $Out
 Copy-Changed (Join-Path $target 'i686-pc-windows-msvc\release\appleid-anisette.exe') $Out

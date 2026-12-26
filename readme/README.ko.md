@@ -70,9 +70,6 @@ iPhone이 이 PC로 공유하면 화면 가장자리에서 카드가 흘러나�
   WirDrop의 AirDrop 전용 무선이 되므로, 인터넷은 평소 쓰던 Wi-Fi로 그대로 합니다. 랜카드 자체
   드라이버는 설치하지 않아도 됩니다.
 - AirDrop을 쓰는 iPhone이나 iPad
-- 기기 목록과 트레이 메뉴에 쓰는 **Windows App Runtime 2**. 사진, 캡처 도구 같은 Windows 앱이
-  업데이트하면서 함께 설치하므로 이미 있을 가능성이 높습니다. 탐색기에서 AirDrop을 골라도 아무것도
-  열리지 않으면 [Microsoft에서](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) 받아 설치하세요.
 
 ## 시작하기
 
@@ -163,5 +160,6 @@ AWDL과 AirDrop은 t4t5의 [owly](https://github.com/t4t5/owly)가 구현했고,
 
 MIT입니다. [LICENSE](../LICENSE)를 보세요. 무선 드라이버에는 rtw88과 rtw89의 BSD-3-Clause
 코드와 자체 라이선스의 Realtek 펌웨어가 함께 들어 있습니다.
-[crates/radio/NOTICE.md](../crates/radio/NOTICE.md)를 보세요. 함께 설치되는 `wintun.dll`에는
+[crates/radio/NOTICE.md](../crates/radio/NOTICE.md)를 보세요. 메뉴의 치수와 색은 Microsoft의
+WinUI(MIT)에서 옮겼습니다([crates/menu/NOTICE.md](../crates/menu/NOTICE.md)). 함께 설치되는 `wintun.dll`에는
 [WireGuard의 라이선스](https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt)가 적용됩니다.

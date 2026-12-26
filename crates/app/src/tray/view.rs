@@ -83,7 +83,6 @@ pub struct AppleAccount {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
     DeviceName(String),
-    Receive(bool),
     /// 받기 끄기, 또는 연락처만이나 모든 사람에게서 받기.
     Receiving {
         on: bool,

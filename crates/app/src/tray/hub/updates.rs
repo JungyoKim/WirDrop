@@ -40,9 +40,9 @@ impl Hub {
         }
     }
 
-    /// 보내기, 받기, 묻기, 로그인, 설치 가운데 무언가 진행 중입니다.
+    /// 보내기, 받기, 묻기, 로그인 가운데 무언가 진행 중입니다.
     pub(super) fn busy(&self) -> bool {
-        !self.asks.is_empty() || self.jobs.values().any(|j| !j.state.is_final()) || self.signing_in || self.menu_busy || self.runtime.is_some()
+        !self.asks.is_empty() || self.jobs.values().any(|j| !j.state.is_final()) || self.signing_in || self.menu_busy
     }
 
     /// 엔진을 놓아 주고 서비스가 업데이트를 놓게 합니다.

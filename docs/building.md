@@ -62,7 +62,7 @@ by hand (Actions → Release → Run workflow) to build everything without publi
   17 GB in the temporary folder, so it's run by hand:
   `cargo test -p wirdrop --release --test loopback over_8_gib -- --ignored --nocapture`.
 - The demos show every island card and menu without a radio:
-  `cargo run -p wirdrop-island --example demo gallery` and `cargo run -p wirdrop-menu --example demo`.
+  `cargo run -p wirdrop-island --example demo gallery` and `cargo run -p wirdrop-menu --example menu`.
 
 ## Repository
 
@@ -72,7 +72,8 @@ by hand (Actions → Release → Run workflow) to build everything without publi
 | `crates/radio` | wirdrop-radio, the adapter driver, and `usbfwd` | MIT, with BSD-3-Clause code from rtw88 and rtw89 ([NOTICE](../crates/radio/NOTICE.md)) |
 | `crates/app` | `WirDrop.exe`: tray app, engine, service, updater | MIT |
 | `crates/island` | the island (Windows.UI.Composition, Direct2D) | MIT; Pretendard (OFL) and Framework7 Icons (MIT) in `assets/` |
-| `crates/menu`, `crates/shell` | the WinUI 3 menus and the Explorer menu's DLL | MIT |
+| `crates/menu` | the menus, drawn like WinUI 3's (Windows.UI.Composition, Direct2D) | MIT, with values from WinUI's MIT code ([NOTICE](../crates/menu/NOTICE.md)) |
+| `crates/shell` | the Explorer menu's DLL | MIT |
 | `crates/appleid`, `crates/appleid-anisette` | the Apple ID sign-in and its 32-bit helper | MIT |
 | `vendor/owly-awdl`, `vendor/owly-airdrop` | owly, with the changes listed in their READMEs | MIT |
 | `packaging` | staging, the installer, the Explorer menu package, winget manifests | MIT |
