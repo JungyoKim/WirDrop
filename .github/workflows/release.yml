@@ -89,6 +89,42 @@ jobs:
           & $iscc /Q "/DAppVersion=${{ steps.version.outputs.version }}" "/DFileVersion=${{ steps.version.outputs.number }}" "/DStage=$PWD\stage" "/O$PWD" packaging\installer\WirDrop.iss
           if ($LASTEXITCODE) { throw 'iscc failed' }
 
+      - name: Install it where nobody can click
+        # The runtime's DLLs and the other copies on the PATH are hidden meanwhile: on a PC without
+        # them, 0.3.0 stopped at an error box that winget's test machine waited two hours for.
+        shell: powershell
+        run: |
+          $hidden = @(Get-ChildItem C:\Windows\System32\vcruntime140*.dll, C:\Windows\System32\msvcp140*.dll | Where-Object { $_.Name -notlike '*clr0400*' })
+          foreach ($f in $hidden) {
+            takeown /f $f.FullName | Out-Null
+            icacls $f.FullName /grant 'Administrators:F' | Out-Null
+            Rename-Item $f.FullName "$($f.Name).away"
+          }
+          $path = $env:PATH
+          $env:PATH = 'C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0'
+          function Invoke-Quietly($exe, $what) {
+            $p = Start-Process $exe -ArgumentList '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru
+            $null = $p.Handle
+            if (-not $p.WaitForExit(120000)) {
+              Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "open: $($_.Name): $($_.MainWindowTitle)" } | Out-Host
+              throw "$what didn't finish by itself"
+            }
+            if ($p.ExitCode) { throw "$what ended with $($p.ExitCode)" }
+          }
+          try {
+            Invoke-Quietly "$PWD\WirDrop-Setup-${{ steps.version.outputs.version }}.exe" 'setup'
+            Start-Sleep 5
+            if (-not (Get-Service WirDropEngine -ErrorAction SilentlyContinue)) { throw 'setup left no engine service' }
+            if (-not (Get-Process WirDrop -ErrorAction SilentlyContinue)) { throw "the tray app isn't running" }
+            Invoke-Quietly 'C:\Program Files\WirDrop\unins000.exe' 'uninstalling'
+            Start-Sleep 3
+            if (Test-Path 'C:\Program Files\WirDrop') { throw 'uninstalling left files behind' }
+            if (Get-Service WirDropEngine -ErrorAction SilentlyContinue) { throw 'uninstalling left the engine service' }
+          } finally {
+            $env:PATH = $path
+            foreach ($f in $hidden) { Rename-Item "$($f.FullName).away" $f.Name }
+          }
+
       - name: Winget manifests
         shell: pwsh
         run: |

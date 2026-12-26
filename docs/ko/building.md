@@ -46,6 +46,9 @@ wirdrop-cli send .\photo.jpg --to iPhone
 앱(`crates/app/src/update.rs`)에 들어 있어 이 키로 서명하지 않은 업데이트는 받지 않습니다.
 워크플로를 직접 실행하면(Actions → Release → Run workflow) 올리지 않고 빌드만 해 봅니다.
 
+올리기 전에 Visual C++ 런타임을 숨긴 채 사람 없이 설치하고 제거해 보고, 클릭을 기다리며 멈추면
+중단합니다.
+
 ## 점검
 
 - `cargo clippy --workspace --all-targets -- -D warnings`와 `cargo test --workspace`. CI가 둘 다,

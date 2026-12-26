@@ -46,6 +46,9 @@ The workflow needs the repository secret `WIRDROP_UPDATE_KEY`, the release key m
 app (`crates/app/src/update.rs`), which refuses any update not signed with it. Run the workflow
 by hand (Actions → Release → Run workflow) to build everything without publishing.
 
+Before publishing, it installs and uninstalls WirDrop with nobody there and with the Visual C++
+runtime hidden, and stops if either one waits for a click.
+
 ## Checks
 
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. CI runs
