@@ -102,6 +102,19 @@ pub fn c2h(data: &[u8]) -> Option<C2h<'_>> {
     })
 }
 
+/// PPDU 상태에 실려 오는 MAC 수신 카운터(16비트 64개) 가운데 47번: Block Ack까지 보내고도 수신 메모리에
+/// 자리가 없어 버린 MPDU의 수. 상대는 다시 보내지 않습니다. 이름이 적힌 자료는 없고, 2026-11-07의 기록에서
+/// PC에 오지 않은 MPDU의 수만큼만 늘어나는 것을 확인했습니다.
+pub fn ppdu_dropped(data: &[u8]) -> Option<u16> {
+    let w0 = le32(data.get(..4)?, 0);
+    if w0 & (1 << 29) == 0 {
+        return None;
+    }
+    let users = (w0 & 0x1f) as usize;
+    let at = 8 + users * 4 + (users & 1) * 4 + 2 * 47;
+    data.get(at..at + 2).map(|v| u16::from_le_bytes([v[0], v[1]]))
+}
+
 /// PPDU 상태(rtw89_core_rx_process_mac_ppdu, rtw89_core_update_phy_ppdu)에서 경로 A, B의 세기 (dBm).
 pub fn ppdu_power(data: &[u8]) -> Option<[i8; 2]> {
     let w0 = le32(data.get(..4)?, 0);

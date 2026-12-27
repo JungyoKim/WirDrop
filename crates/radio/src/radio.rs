@@ -234,6 +234,8 @@ pub struct RxFrame<'a> {
     /// PPDU의 마지막 MPDU: RTL8922A는 PPDU를 다 받은 뒤 그 상태 보고를 보내므로 그때 표시합니다. 그
     /// PPDU의 MPDU가 앞선 USB 전송에 있었으면 data가 빈 표시만 넘깁니다 (RTL8822B는 늘 false).
     pub ampdu_end: bool,
+    /// RTL8922A: 그 상태 보고의 버린 MPDU 카운터 ([rx89::ppdu_dropped]).
+    pub dropped: Option<u16>,
     /// PHY 상태 (PPDU의 첫 MPDU): 경로별 출력(dBm), SNR과 EVM (반 dB 단위).
     pub phy: Option<PhyStatus>,
     pub tsf_low: u32,
@@ -883,6 +885,7 @@ fn parse_rtw88<'a>(buf: &'a [u8], mut f: impl FnMut(RxFrame<'a>), mut on_c2h: im
                 rate: (w3 & 0x7f) as u8,
                 ppdu_cnt: ((w2 >> 29) & 3) as u8,
                 ampdu_end: false,
+                dropped: None,
                 phy,
                 tsf_low: w5,
             });
@@ -902,6 +905,7 @@ fn parse_rtw89<'a>(buf: &'a [u8], mut f: impl FnMut(RxFrame<'a>)) {
         if d.kind == rx89::RX_TYPE_PPDU_STAT {
             if let Some(r) = held[open..].iter_mut().rev().find(|r| r.ppdu_cnt == d.ppdu_cnt) {
                 r.ampdu_end = true;
+                r.dropped = rx89::ppdu_dropped(data);
             } else {
                 held.push(RxFrame {
                     data: &[],
@@ -910,6 +914,7 @@ fn parse_rtw89<'a>(buf: &'a [u8], mut f: impl FnMut(RxFrame<'a>)) {
                     rate: 0,
                     ppdu_cnt: d.ppdu_cnt,
                     ampdu_end: true,
+                    dropped: rx89::ppdu_dropped(data),
                     phy: None,
                     tsf_low: d.free_run,
                 });
@@ -941,6 +946,7 @@ fn parse_rtw89<'a>(buf: &'a [u8], mut f: impl FnMut(RxFrame<'a>)) {
             rate: rate_from_v1(d.rate),
             ppdu_cnt: d.ppdu_cnt,
             ampdu_end: false,
+            dropped: None,
             phy: None,
             tsf_low: d.free_run,
         });

@@ -35,10 +35,12 @@
 //!     USBFWD_TX_AGG=frames[/kb]     RTL8912AU: USB 전송 하나에 담는 프레임 수와 KB (기본 16/20,
 //!                                   1 = 프레임마다 전송 하나)
 //!     USBFWD_BFEE=1                 보내는 상대의 채널 측정에 답함 (SU 빔포밍 수신)
-//!     USBFWD_REORDER_MS (80), USBFWD_ACK_QUIET_US (200, RTL8912AU 300),
-//!     USBFWD_ACK_HOLD_US (2000, RTL8912AU 1500)
-//!     USBFWD_ACK_EOF_US             RTL8912AU: 상대의 PPDU가 끝나고 이만큼(us) 뒤 잡아 둔 TCP ACK를
-//!                                   내보냄 (기본 60, 0 = 안 봄): PPDU마다 ACK 프레임 하나
+//!     USBFWD_REORDER_MS (80), USBFWD_ACK_QUIET_US (200, RTL8912AU 1000),
+//!     USBFWD_ACK_HOLD_US (2000, RTL8912AU 6000)
+//!     USBFWD_ACK_EOF_US             RTL8912AU: 상대의 데이터 PPDU가 끝나고 이만큼(us) 뒤 잡아 둔 TCP
+//!                                   ACK를 칩에 넘기고, 상대가 그것에 답할 때까지 다음 것은 여기서
+//!                                   합침 (기본 60, 0 = 조용한 시간만 봄)
+//!     USBFWD_RX_READS               걸어 두는 USB 읽기의 수 (8, RTL8912AU 64)
 //!     USBFWD_ACK_POLL=0             ACK를 잡아 두는 동안 잠들지 않고 지켜보기를 끔 (기본 켬)
 //!     USBFWD_TX_AMSDU=bytes         RTL8912AU: 호스트가 연달아 보낸 같은 상대의 데이터 프레임을
 //!                                   이 크기까지 A-MSDU 하나로 (기본 7935, 0 = 안 합침)
@@ -52,9 +54,6 @@
 //!     USBFWD_ACK_VO=1               순수 TCP ACK를 음성 큐로: 채널을 고정 34 us만 기다리므로 최선
 //!                                   노력 송신자의 가장 이른 43 us보다 앞서, 답하는 데이터와 동시에
 //!                                   시작하는 일이 없음
-//!     USBFWD_ACK_WAIT               RTL8912AU: ACK를 잡아 두고 PPDU 끝을 기다리는 동안 0 = 지켜봄
-//!                                   (코어 하나의 40%), 1 = 끝날 때까지 잠듦 (기본), n = n us까지
-//!                                   지켜보다가 잠듦
 //!     USBFWD_UP_BATCH=0             USB 전송 하나의 프레임들을 데이터그램 하나로 묶지 않음
 //!     USBFWD_HIGHQOS=0              Windows의 전력 조절(EcoQoS)에서 빼지 않음
 use std::collections::HashMap;
@@ -227,12 +226,20 @@ struct Stats {
     ro_bar: AtomicU64,
     ack_paced: AtomicU64,
     ack_merged: AtomicU64,
+    /// 우리가 보낸 유니캐스트 프레임에 상대가 돌려준 802.11 ACK, 그리고 그 답을 기다리다 그만둔 TCP ACK.
+    ack_answers: AtomicU64,
+    ack_unanswered: AtomicU64,
+    /// 칩이 받고도 담을 자리가 없어 버렸다고 알린 MPDU ([RxFrame::dropped]).
+    chip_drops: AtomicU64,
+    /// 이번 통계 구간에 까닭을 적은 빠진 프레임.
+    missed_logged: AtomicU64,
     ndpa_to_us: AtomicU64,
     ndpa_other: AtomicU64,
     ppdu_frames: AtomicU64,
     ppdu_count: AtomicU64,
-    /// 끝을 안 PPDU (RTL8912AU의 PPDU 상태 보고).
+    /// 끝을 안 PPDU (RTL8912AU의 PPDU 상태 보고), 그 가운데 우리에게 파일 내용을 실어 온 것.
     ppdu_ends: AtomicU64,
+    data_ends: AtomicU64,
     rpt_ampdu_ok: AtomicU64,
     rpt_ampdu_fail: AtomicU64,
     rpt_single_ok: AtomicU64,
@@ -404,8 +411,12 @@ struct Relay {
     peer: Mutex<Option<SocketAddr>>,
     last_rssi: AtomicI64,
     last_rx_ns: AtomicI64,
-    /// 마지막으로 PPDU가 끝난 것을 안 시각 (now_ns).
-    eof_ns: AtomicI64,
+    /// 우리에게 파일 내용을 실어 온 PPDU가 마지막으로 끝난 것을 안 시각 (now_ns).
+    data_end_ns: AtomicI64,
+    /// 상대의 802.11 ACK를 마지막으로 들은 시각 (now_ns): 우리 프레임이 칩에서 나가 닿았습니다.
+    answered_ns: AtomicI64,
+    /// 칩의 버린 MPDU 카운터의 지난 값 (16비트, 처음에는 -1).
+    dropped: AtomicI64,
     stats: Stats,
     tx_ba: bool,
     /// 순수 TCP ACK를 음성 큐로 (USBFWD_ACK_VO).
@@ -476,9 +487,10 @@ struct Relay {
     /// 무선 -> 호스트로 모으는 프레임들 (USB 전송 하나의 것, [UP_MAX]까지), 그리고 묶는지.
     up: Mutex<Vec<u8>>,
     up_batch: bool,
-    /// 상대의 PPDU가 끝나면 켜는 이벤트: tx_loop가 잡아 둔 ACK와 함께 잠들어 있을 때만 (eof_wanted).
-    eof_event: wait::Event,
-    eof_wanted: AtomicBool,
+    /// 상대의 데이터 PPDU가 끝나거나 상대가 우리 프레임에 답하면 켜는 이벤트: tx_loop가 잡아 둔 ACK와
+    /// 함께 잠들어 있을 때만 (ack_wanted).
+    ack_event: wait::Event,
+    ack_wanted: AtomicBool,
 }
 
 /// 1초 창 안에서 받은 유니캐스트 수와 그중 재전송, 그리고 (보낸 이, 순서 번호)마다 받은 횟수:
@@ -506,6 +518,8 @@ impl AnswerWindow {
 #[derive(Default)]
 struct Presence {
     last: Option<Instant>,
+    /// 4 ms 넘게 비웠다가 마지막으로 돌아온 때와 비운 시간.
+    back: Option<(Instant, Duration)>,
     /// 전송이 도는 동안 (200 ms 안의 데이터): 전체 시간과 4 ms 넘는 틈.
     active: Duration,
     away: Duration,
@@ -613,7 +627,9 @@ impl Relay {
             peer: Mutex::new(None),
             last_rssi: AtomicI64::new(-128),
             last_rx_ns: AtomicI64::new(0),
-            eof_ns: AtomicI64::new(0),
+            data_end_ns: AtomicI64::new(0),
+            answered_ns: AtomicI64::new(0),
+            dropped: AtomicI64::new(-1),
             stats: Stats::default(),
             tx_ba: false,
             ack_vo: false,
@@ -657,8 +673,8 @@ impl Relay {
             primary: AtomicU8::new(channel),
             up: Mutex::new(Vec::with_capacity(UP_MAX)),
             up_batch: true,
-            eof_event: wait::Event::new(),
-            eof_wanted: AtomicBool::new(false),
+            ack_event: wait::Event::new(),
+            ack_wanted: AtomicBool::new(false),
         }
     }
 
@@ -838,6 +854,36 @@ impl Relay {
         }
     }
 
+    /// r.head번 프레임이 끝내 오지 않아 건너뜁니다. 칩이 Block Ack을 보내고 버렸거나 상대가 다시 보내지
+    /// 않은 것이고, 상대의 TCP는 그때마다 속도를 줄입니다. 상대가 채널을 비웠다 온 때와 겹치는지 봅니다.
+    fn missed(&self, r: &Reorder) {
+        self.stats.ro_skip.fetch_add(1, Relaxed);
+        if self.stats.missed_logged.fetch_add(1, Relaxed) >= 20 {
+            return;
+        }
+        let Some(next) = (1..WIN).map(|i| &r.slot[(r.head as usize + i) % WIN]).find(|h| h.used) else {
+            return;
+        };
+        let back = self.presence.lock().unwrap().back;
+        log!(
+            "frame {} never came: passed over {:.1} ms after the next one, {}",
+            r.head,
+            next.t.elapsed().as_secs_f64() * 1e3,
+            match back {
+                Some((at, gap)) => format!(
+                    "which came {:+.1} ms from the peer's return after {:.1} ms away",
+                    if next.t >= at {
+                        (next.t - at).as_secs_f64() * 1e3
+                    } else {
+                        -(at - next.t).as_secs_f64() * 1e3
+                    },
+                    gap.as_secs_f64() * 1e3
+                ),
+                None => "the peer hadn't been away".into(),
+            }
+        );
+    }
+
     fn ro_advance(&self, r: &mut Reorder, to: u16) {
         while r.head != to {
             let i = r.head as usize % WIN;
@@ -846,7 +892,7 @@ impl Relay {
                 r.rel_mark(h);
                 self.ro_emit(r, i);
             } else {
-                self.stats.ro_skip.fetch_add(1, Relaxed);
+                self.missed(r);
             }
             r.head = (r.head + 1) & 0xfff;
         }
@@ -964,7 +1010,7 @@ impl Relay {
                     r.rel_mark(h);
                     self.ro_emit(r, i);
                 } else {
-                    self.stats.ro_skip.fetch_add(1, Relaxed);
+                    self.missed(r);
                 }
                 r.head = (r.head + 1) & 0xfff;
                 self.ro_release(r);
@@ -989,15 +1035,40 @@ impl Relay {
 
     // ---- 받기
 
+    /// p로 끝난 PPDU가 우리에게 파일 내용을 실어 왔는지. 상대가 우리 ACK 프레임에 답한 802.11 ACK도 PPDU
+    /// 하나라, 그 끝마다 다음 TCP ACK를 내보내면 답이 답을 부릅니다.
+    fn ends_data(&self, p: &RxFrame) -> bool {
+        let f = p.data;
+        if f.len() >= BULK {
+            f[0] & 0x0c == 0x08 && f[4..10] == self.ours
+        } else {
+            self.prev_ppdu.load(Relaxed) == p.ppdu_cnt && self.ppdu_bulk.load(Relaxed)
+        }
+    }
+
+    /// 잡아 둔 ACK와 함께 잠든 tx_loop를 깨웁니다. 앞서 시각을 SeqCst로 적어 두어야 놓치지 않습니다.
+    fn wake_ack(&self) {
+        if self.ack_wanted.load(SeqCst) {
+            self.ack_event.set();
+        }
+    }
+
     fn on_rx(&self, p: &RxFrame) {
         let s = &self.stats;
         if p.ampdu_end {
-            // 상대의 PPDU가 끝남: 잡아 둔 TCP ACK를 내보낼 때 (tx_loop).
-            self.eof_ns.store(now_ns(), SeqCst);
-            if self.eof_wanted.load(SeqCst) {
-                self.eof_event.set();
-            }
             s.ppdu_ends.fetch_add(1, Relaxed);
+            if self.ends_data(p) {
+                // 잡아 둔 TCP ACK를 내보낼 때 (tx_loop).
+                s.data_ends.fetch_add(1, Relaxed);
+                self.data_end_ns.store(now_ns(), SeqCst);
+                self.wake_ack();
+            }
+            if let Some(v) = p.dropped {
+                let last = self.dropped.swap(i64::from(v), Relaxed);
+                if last >= 0 {
+                    s.chip_drops.fetch_add(u64::from(v.wrapping_sub(last as u16)), Relaxed);
+                }
+            }
         }
         if p.data.is_empty() {
             // 끝만 알리는 표시.
@@ -1024,6 +1095,12 @@ impl Relay {
         }
         let f = p.data;
         let len = f.len();
+        if len == 10 && f[0] == 0xd4 && f[4..10] == self.ours {
+            s.ack_answers.fetch_add(1, Relaxed);
+            self.answered_ns.store(now_ns(), SeqCst);
+            self.wake_ack();
+            return;
+        }
         // 보낸 이가 있는 제어 프레임은 RTS가 16, Block Ack Request가 20바이트입니다.
         if !(16..=9000).contains(&len) {
             return;
@@ -1062,6 +1139,7 @@ impl Relay {
                         }
                         if gap > Duration::from_millis(4) {
                             p.away += gap;
+                            p.back = Some((now, gap));
                             p.gaps += 1;
                             if first {
                                 p.first_away += gap;
@@ -1332,19 +1410,24 @@ impl Relay {
         }
         if self.reorder_ms > 0 {
             log!(
-                "reorder held {} dup {} old {} skip {} bar {}",
+                "reorder held {} dup {} old {} skip {} bar {} | dropped in the chip {}",
                 g(&s.ro_held),
                 g(&s.ro_dup),
                 g(&s.ro_old),
                 g(&s.ro_skip),
-                g(&s.ro_bar)
+                g(&s.ro_bar),
+                g(&s.chip_drops)
             );
+            s.missed_logged.store(0, Relaxed);
         }
         log!(
-            "ack paced {} merged {} | PPDU ends {} | host frames merged into {} A-MSDUs of {} MSDUs",
+            "ack paced {} merged {} answered {} given up {} | PPDU ends {} of data {} | host frames merged into {} A-MSDUs of {} MSDUs",
             g(&s.ack_paced),
             g(&s.ack_merged),
+            g(&s.ack_answers),
+            g(&s.ack_unanswered),
             g(&s.ppdu_ends),
+            g(&s.data_ends),
             g(&s.tx_amsdu),
             g(&s.tx_amsdu_msdus)
         );
@@ -1844,8 +1927,8 @@ fn run() -> io::Result<()> {
     // 끝날 때 내보내므로(USBFWD_ACK_EOF_US) 이 둘은 그 끝을 놓쳤을 때만 씁니다: 짧으면 USB로 PPDU가
     // 나뉘어 오는 틈에도 ACK가 나가 PPDU마다 ACK 프레임이 셋쯤 됩니다. 1.26 GB 영상을 받는 데 100/500 us가
     // 44.0 MB/s, 300/1500이 47.1, 여기에 PPDU 끝을 더하면 51~57. T3U의 200/2000은 그대로.
-    let ack_quiet_us = env_num::<i64>("USBFWD_ACK_QUIET_US").unwrap_or(if rtw89 { 300 } else { 200 }).max(0);
-    let ack_hold_us = env_num::<u64>("USBFWD_ACK_HOLD_US").unwrap_or(if rtw89 { 1500 } else { 2000 }).max(100);
+    let ack_quiet_us = env_num::<i64>("USBFWD_ACK_QUIET_US").unwrap_or(if rtw89 { 1000 } else { 200 }).max(0);
+    let ack_hold_us = env_num::<u64>("USBFWD_ACK_HOLD_US").unwrap_or(if rtw89 { 6000 } else { 2000 }).max(100);
     let tx_ba = env_num::<u32>("USBFWD_TX_BA").unwrap_or(0) != 0;
     let ack_vo = env_num::<u32>("USBFWD_ACK_VO").unwrap_or(0) != 0;
     let bfee = env_num::<u32>("USBFWD_BFEE").unwrap_or(0) != 0;
@@ -1941,10 +2024,15 @@ fn run() -> io::Result<()> {
     // 다시 올린 때들: 2분에 다섯 번이면 칩이 아니라 먼 상대의 약한 링크로 보고 2분 동안 보지 않습니다.
     let mut restarts: Vec<Instant> = Vec::new();
     loop {
+        relay.dropped.store(-1, Relaxed); // 다시 올린 칩은 처음부터 셉니다
         std::thread::scope(|s| {
             let rx_thread = std::thread::Builder::new().name("rx".into()).spawn_scoped(s, || {
                 raise_thread();
-                let mut rx = match radio.receiver(8) {
+                // RTL8912AU 칩이 받은 것을 담아 두는 곳은 약 18 KB뿐이라 (다 찬 속도로 0.2 ms), 걸어 둔 읽기가
+                // 떨어지면 프레임을 버립니다. 그 프레임에는 이미 Block Ack을 보냈으므로 상대는 다시 보내지
+                // 않습니다. 8개로는 이 PC가 3 ms 멈춘 동안 묶음 하나를 잃었습니다.
+                let reads = env_num::<usize>("USBFWD_RX_READS").unwrap_or(if radio.rtw89().is_some() { 64 } else { 8 });
+                let mut rx = match radio.receiver(reads.clamp(1, 256)) {
                     Ok(rx) => rx,
                     Err(e) => {
                         log!("{e}");
@@ -2127,6 +2215,44 @@ fn move_primary(radio: &Radio, relay: &Relay, ch: u8) {
     }
 }
 
+/// 잡아 둔 순수 TCP ACK를 언제 칩에 넘길지 정하는 시각들 (now_ns).
+///
+/// RTL8912AU에서는 칩에 하나만 둡니다. 칩에 넘긴 프레임은 상대가 말을 멈춘 사이에 하나씩 나가고, 하나마다
+/// 상대는 약 0.21 ms를 더 기다립니다. 상대가 보내는 중에도 넘기면 칩에 대여섯 개가 쌓여 있다가 틈마다
+/// 여럿이 이어서 나가 전송 시간의 5분의 1을 썼습니다. ACK는 누적이라 최신 하나면 됩니다: 같은 전송
+/// 안에서 번갈아 재니 받기가 11~15% 빨랐습니다.
+struct AckTimes {
+    /// 잡아 두기 시작한 때, 마지막으로 칩에 넘긴 때, 그것에 상대의 답을 아직 듣지 못했는지.
+    since: i64,
+    sent: i64,
+    unanswered: bool,
+    /// 마지막 데이터 PPDU의 끝, 무엇이든 마지막으로 받은 때.
+    data_end: i64,
+    last_rx: i64,
+}
+
+/// 잡아 둔 ACK를 넘기는 기준 (ns): 데이터 PPDU가 끝나고 after 뒤 (0 = 안 봄), 조용해지고 quiet 뒤, 늦어도
+/// 잡아 두고 hold 뒤.
+struct AckPace {
+    after: i64,
+    quiet: i64,
+    hold: i64,
+}
+
+impl AckPace {
+    /// 답이 없으면 (잃었거나 상대가 채널을 비움) 이만큼 뒤에는 다음 것을 넘깁니다.
+    const ANSWER: i64 = 8_000_000;
+
+    /// 넘길 시각.
+    fn due(&self, t: &AckTimes) -> i64 {
+        let mut due = (t.since + self.hold).min(t.last_rx + self.quiet);
+        if self.after > 0 && t.data_end > t.sent {
+            due = due.min(t.data_end + self.after);
+        }
+        if t.unanswered { due.max(t.sent + Self::ANSWER) } else { due }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn tx_loop(
     radio: &Radio,
@@ -2186,37 +2312,35 @@ fn tx_loop(
     // 프레임, 속도, ACK 없음, ACK 번호와 그 연결.
     type Pending = (Vec<u8>, u8, bool, (u32, Flow));
     let mut pend: Option<Pending> = None;
-    let mut pend_since = Instant::now();
-    // 상대의 PPDU가 끝나고 이만큼 지나면 잡아 둔 ACK를 내보냅니다 (0 = 안 봄): 그 PPDU의 데이터에 대한
+    let mut pend_since = 0i64;
+    // 상대의 데이터 PPDU가 끝나고 이만큼 지나면 잡아 둔 ACK를 내보냅니다 (0 = 안 봄): 그 PPDU의 데이터에 대한
     // 호스트의 ACK(중앙값 약 35 us 뒤)가 다 나왔을 때, PPDU마다 한 번만.
     let ack_eof = env_num::<i64>("USBFWD_ACK_EOF_US")
         .unwrap_or(if radio.rtw89().is_some() { 60 } else { 0 })
-        .max(0)
-        * 1000;
+        .max(0);
     if ack_eof > 0 {
-        log!("TCP ACKs let go {} us after a PPDU ends", ack_eof / 1000);
+        log!("TCP ACKs one at a time, {ack_eof} us after a PPDU with data ends");
     }
-    // 마지막으로 ACK를 내보낸 시각 (now_ns): 그 뒤에 끝난 PPDU만 셉니다.
-    let mut released_ns = 0i64;
-    // 잡아 둔 ACK와 함께 PPDU 끝을 기다리는 방법 (USBFWD_ACK_WAIT). 지켜보면 받는 동안 코어 하나의 40%를
-    // 씁니다. 잠들면 PPDU가 끝날 때 rx 스레드가 깨우고, 그 뒤 ack_eof까지만 지켜봅니다. 그동안 호스트가
-    // 보낸 것은 깨어나서 읽습니다: 상대의 PPDU가 전파를 차지하는 동안이라 어차피 나가지 못합니다. PPDU 끝을
-    // 보지 않는 RTL8822B는 µs 단위의 조용한 시간을 재야 해서 지켜봅니다.
-    let ack_wait = if ack_eof > 0 {
-        env_num::<i64>("USBFWD_ACK_WAIT").unwrap_or(1).max(0)
-    } else {
-        0
+    let pace = AckPace {
+        after: ack_eof * 1000,
+        quiet: relay.ack_quiet_us * 1000,
+        hold: ack_hold_us as i64 * 1000,
     };
+    // 마지막으로 ACK를 내보낸 시각 (now_ns), 그리고 그것에 상대가 답해야 다음 것을 내보내는지.
+    let (mut released_ns, mut unanswered) = (0i64, false);
     let timer = wait::Timer::new();
     // 할 일이 없을 때 깨어나는 간격(ms): 재정렬 버퍼의 시한(80 ms)과 멈춘 창을 봅니다. 호스트가 보낸 것은
     // 기다리지 않고 바로 깨웁니다. USBFWD_ACK_POLL=0으로 ACK를 잡아 둔 동안은 1 ms.
     const IDLE_MS: i32 = 10;
-    let release = |pend_since: Instant, released_ns: i64| -> bool {
-        let now = now_ns();
-        let eof = relay.eof_ns.load(Relaxed);
-        (ack_eof > 0 && eof > released_ns && now - eof >= ack_eof)
-            || now - relay.last_rx_ns.load(Relaxed) >= relay.ack_quiet_us * 1000
-            || pend_since.elapsed() >= Duration::from_micros(ack_hold_us)
+    // 잡아 둔 ACK를 내보낼 때까지 남은 시간(ns).
+    let ack_left = |since: i64, sent: i64, unanswered: bool| -> i64 {
+        pace.due(&AckTimes {
+            since,
+            sent,
+            unanswered: unanswered && relay.answered_ns.load(SeqCst) < sent,
+            data_end: relay.data_end_ns.load(SeqCst),
+            last_rx: relay.last_rx_ns.load(Relaxed),
+        }) - now_ns()
     };
     // 잇달아 실패한 보내기.
     let failed = std::cell::Cell::new(0u32);
@@ -2309,22 +2433,24 @@ fn tx_loop(
                 if pending(&relay.sock) {
                     break relay.sock.recv_from(&mut buf);
                 }
-                if release(pend_since, released_ns) {
+                let left = ack_left(pend_since, released_ns, unanswered);
+                if left <= 0 {
                     break Err(io::Error::from(io::ErrorKind::WouldBlock));
                 }
-                let eof_seen = relay.eof_ns.load(SeqCst) > released_ns;
-                if ack_wait == 0 || eof_seen || ack_wait > 1 && pend_since.elapsed() < Duration::from_micros(ack_wait as u64) {
+                // 데이터 PPDU가 끝나거나 상대가 답할 때까지 잠듭니다: 지켜보면 받는 동안 코어 하나의 40%를
+                // 씁니다. 그동안 호스트가 보낸 것은 깨어나서 읽으므로 1.5 ms를 넘기지 않습니다. PPDU 끝을 알
+                // 수 없는 RTL8822B는 µs 단위의 조용한 시간을 재야 해서 지켜봅니다.
+                const SPIN: i64 = 80_000;
+                if pace.after == 0 || left <= SPIN {
                     std::thread::yield_now();
                     continue;
                 }
-                // PPDU가 끝나거나 조용한 시간, 잡아 두는 한도가 될 때까지.
-                relay.eof_wanted.store(true, SeqCst);
-                if relay.eof_ns.load(SeqCst) <= released_ns {
-                    let quiet = relay.last_rx_ns.load(Relaxed) + relay.ack_quiet_us * 1000 - now_ns();
-                    let hold = ack_hold_us as i64 * 1000 - pend_since.elapsed().as_nanos() as i64;
-                    timer.wait(&relay.eof_event, quiet.min(hold) / 1000);
+                relay.ack_wanted.store(true, SeqCst);
+                let left = ack_left(pend_since, released_ns, unanswered);
+                if left > SPIN {
+                    timer.wait(&relay.ack_event, left.min(1_500_000) / 1000);
                 }
-                relay.eof_wanted.store(false, SeqCst);
+                relay.ack_wanted.store(false, SeqCst);
             }
         } else if readable(&relay.sock, if pend.is_some() { 1 } else { IDLE_MS }) {
             relay.sock.recv_from(&mut buf)
@@ -2348,12 +2474,15 @@ fn tx_loop(
             pool.push((bar_frame(&peer, &relay.ours, ssn), TxRate::legacy(48), false, false, None, false));
         }
         if let Some((d, rate, noack, _)) = pend.as_ref()
-            && release(pend_since, released_ns)
+            && ack_left(pend_since, released_ns, unanswered) <= 0
         {
             relay.stats.ack_paced.fetch_add(1, Relaxed);
+            if unanswered && relay.answered_ns.load(SeqCst) < released_ns {
+                relay.stats.ack_unanswered.fetch_add(1, Relaxed);
+            }
             let (d, rate, noack) = (d.clone(), *rate, *noack);
             pend = None;
-            released_ns = now_ns();
+            (released_ns, unanswered) = (now_ns(), pace.after > 0 && !noack);
             ack_latency(relay, &relay.ack_air_us);
             air(&mut pool, &d, rate, noack, ack_vht, true);
         }
@@ -2412,7 +2541,7 @@ fn tx_loop(
                             // 연결을 보내던 폰은 ACK를 기다리며 멈춥니다.
                             if let Some((d, rate, noack, _)) = pend.take_if(|p| p.3.1 != flow) {
                                 relay.stats.ack_paced.fetch_add(1, Relaxed);
-                                released_ns = now_ns();
+                                (released_ns, unanswered) = (now_ns(), pace.after > 0 && !noack);
                                 ack_latency(relay, &relay.ack_air_us);
                                 air(&mut pool, &d, rate, noack, ack_vht, true);
                             }
@@ -2421,7 +2550,7 @@ fn tx_loop(
                             if pend.is_some() {
                                 relay.stats.ack_merged.fetch_add(1, Relaxed);
                             } else {
-                                pend_since = now;
+                                pend_since = now_ns();
                             }
                             if newer {
                                 pend = Some((f.to_vec(), rate, noack, (ackno, flow)));
@@ -2430,7 +2559,7 @@ fn tx_loop(
                         None => {
                             if let Some((d, rate, noack, _)) = pend.take() {
                                 relay.stats.ack_paced.fetch_add(1, Relaxed);
-                                released_ns = now_ns();
+                                (released_ns, unanswered) = (now_ns(), pace.after > 0 && !noack);
                                 ack_latency(relay, &relay.ack_air_us);
                                 air(&mut pool, &d, rate, noack, ack_vht, true);
                             }
@@ -2504,6 +2633,38 @@ fn tx_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_tcp_ack_waits_in_the_chip() {
+        const US: i64 = 1000;
+        let pace = AckPace {
+            after: 60 * US,
+            quiet: 1000 * US,
+            hold: 6000 * US,
+        };
+        let t = AckTimes {
+            since: 1000 * US,
+            sent: 500 * US,
+            unanswered: false,
+            data_end: 900 * US,
+            last_rx: 1000 * US,
+        };
+        // 데이터 PPDU가 끝난 뒤 곧. PPDU의 끝을 모르는 칩은 조용해질 때.
+        assert_eq!(pace.due(&t), 960 * US);
+        assert_eq!(AckPace { after: 0, ..pace }.due(&t), 2000 * US);
+        // 넘긴 뒤 끝난 데이터 PPDU가 없으면 조용해질 때, 프레임이 이어지면 잡아 두는 한도까지.
+        let t = AckTimes { data_end: 400 * US, ..t };
+        assert_eq!(pace.due(&t), 2000 * US);
+        let t = AckTimes { last_rx: 9000 * US, ..t };
+        assert_eq!(pace.due(&t), 7000 * US);
+        // 앞의 것에 답이 없는 동안은 넘기지 않지만, 끝없이 기다리지도 않습니다.
+        let t = AckTimes {
+            unanswered: true,
+            data_end: 900 * US,
+            ..t
+        };
+        assert_eq!(pace.due(&t), 500 * US + AckPace::ANSWER);
+    }
 
     const OURS: [u8; 6] = [2, 0, 0, 0, 0, 1];
     const PHONE: [u8; 6] = [0xaa, 1, 2, 3, 4, 5];
@@ -2668,6 +2829,7 @@ mod tests {
             rate: 4,
             ppdu_cnt: 1,
             ampdu_end: false,
+            dropped: None,
             phy: None,
             tsf_low: 0,
         }
