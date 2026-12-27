@@ -98,9 +98,9 @@ AirDrop은 Apple 고유의 Wi-Fi 링크인 AWDL로 동작하는데, Windows의 W
 <details>
 <summary><b>얼마나 빠른가요?</b></summary>
 
-BE6500UA는 양방향 모두 Wi-Fi 6로 주고받습니다. 1 m 거리의 iPhone과 1.26 GB 영상을 PC로 받는 데
-약 23초(54 MB/s), 보내는 데 약 17초(75 MB/s)가 걸립니다. T3U Nano로는 80 MB 영상이 양방향 모두
-약 3초(22~26 MB/s)입니다.
+BE6500UA는 가까이 있는 iPhone 17 Pro에서 1.26 GB 영상을 6 GHz로 약 10초(120 MB/s)에 받습니다.
+6 GHz를 쓸 수 없는 곳에서는 약 20초(64 MB/s)입니다. 보내는 데는 약 17초(75 MB/s)가 걸립니다.
+T3U Nano로는 80 MB 영상이 양방향 모두 약 3초(22~26 MB/s)입니다.
 [동작 원리](../docs/ko/how-it-works.md#속도)를 보세요.
 </details>
 

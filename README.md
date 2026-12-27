@@ -99,9 +99,9 @@ Windows.
 <details>
 <summary><b>How fast is it?</b></summary>
 
-With the iPhone a metre away, the BE6500UA talks Wi-Fi 6 both ways and moves a 1.26 GB video to
-the PC in about 23 seconds (54 MB/s) and back in about 17 seconds (75 MB/s). The T3U Nano sends
-an 80 MB video in about 3 seconds either way (22 to 26 MB/s). See
+With an iPhone 17 Pro close by, the BE6500UA receives a 1.26 GB video in about 10 seconds (120 MB/s)
+over 6 GHz, or in about 20 seconds (64 MB/s) where 6 GHz can't be used, and sends it in about 17
+seconds (75 MB/s). The T3U Nano moves an 80 MB video in about 3 seconds either way (22 to 26 MB/s). See
 [How it works](docs/how-it-works.md#speed).
 </details>
 

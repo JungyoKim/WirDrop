@@ -12,7 +12,7 @@ AWDL, so WirDrop brings its own radio.
 
 ```mermaid
 flowchart LR
-    phone[iPhone] <-- "AWDL, 5 GHz channel 149 or 44" --> nano["BE6500UA or T3U Nano"]
+    phone[iPhone] <-- "AWDL, 5 GHz channel 149 or 44,<br/>6 GHz channel 17 for big files" --> nano["BE6500UA or T3U Nano"]
     nano <-- "USB (WinUSB)" --> usbfwd["usbfwd (wirdrop-radio)<br/>RTL8912AU and RTL8812BU driver: ACK and Block Ack<br/>in hardware, A-MPDU, RX reordering, TCP ACK pacing"]
     usbfwd <-- "loopback UDP" --> node["owly-awdl<br/>AWDL node"]
     node <-- "IPv6" --> awdl0["Wintun adapter awdl0"]
@@ -85,13 +85,15 @@ another country finds the right one as well.
 
 ## Speed
 
-A 1.26 GB video between the PC and an iPhone 17 Pro a metre away, with the BE6500UA. Both ways
-use Wi-Fi 6 (HE, two streams, 80 MHz):
+A 1.26 GB video between the PC and an iPhone 17 Pro, with the BE6500UA. Both ways use Wi-Fi 6 (HE,
+two streams):
 
 | Direction | Time |
 |---|---|
-| iPhone → PC | 22.2 to 24.5 s (51 to 57 MB/s) |
-| PC → iPhone | 15.7 to 20.5 s (61 to 80 MB/s, usually 67 to 79); the iPhone accepts within a second |
+| iPhone → PC, close by, over 6 GHz | 9.2 to 12.2 s (103 to 136 MB/s) |
+| iPhone → PC, 5 m away, over 6 GHz | 17 s (73 MB/s) |
+| iPhone → PC, a metre away, on 149 only | 19 to 21 s (60 to 67 MB/s) |
+| PC → iPhone, a metre away | 15.7 to 20.5 s (61 to 80 MB/s, usually 67 to 79); the iPhone accepts within a second |
 
 While it does, WirDrop (usbfwd and the engine together) keeps 70 to 85% of one CPU core busy
 receiving and 20 to 30% sending, which Task Manager shows as about 3% and 1% of a 24-thread CPU.
@@ -103,8 +105,16 @@ An 80 MB (79.75 MB) video with the T3U Nano:
 | iPhone → PC | 3.1 to 3.6 s (22 to 26 MB/s) | 22 s |
 | PC → iPhone | 3.1 to 3.3 s after the iPhone accepts (24 to 26 MB/s) | 14.1 s |
 
-What limits it now is the shared channel. The iPhone spends only part of a transfer on it (65 to
+What limits it on 149 is the shared channel. The iPhone spends only part of a transfer on it (65 to
 90% in our measurements), and nothing moves while it's away.
+
+When an iPhone sends a big file to a PC with the BE6500UA, WirDrop asks it to move to 6 GHz (channel
+17, 160 MHz), and the iPhone goes there within 0.3 seconds. Both then hop between 6 GHz and the 5 GHz
+channel slot by slot, 3 to 4 ms a hop, so other devices still find them. It takes an iPhone with
+6 GHz Wi-Fi, a country on channel 149, and rules that let devices use 6 GHz without a router: Korea
+and the US have them, China doesn't. The iPhone decides, and with a weak signal it stays on 149.
+Sending to the iPhone doesn't use 6 GHz. To turn it off, quit WirDrop, put `"six_ghz": false` in
+`%LOCALAPPDATA%\WirDrop\settings.json` and start WirDrop again.
 
 An iPhone on a Wi-Fi network spends part of each transfer on that network's channel. When it's
 153, 157 or 161, in the same 80 MHz as 149, WirDrop follows the iPhone there for those slots
@@ -125,7 +135,10 @@ it kept off AirDrop for that time. The same video still reached the PC at 37 MB/
 
 - Two adapter models (BE6500UA and T3U Nano), on 5 GHz channel 149, and on 153, 157 or 161 with
   an iPhone during a transfer. The BE6500UA also uses 36, 40, 44 and 48 then. In countries on
-  channel 44, on that, and on 36, 40 or 48. That has been tried only without an iPhone so far.
+  channel 44, on that, and on 36, 40 or 48. That has been tried only without an iPhone so far. 6 GHz
+  has been tried only with an iPhone 17 Pro in Korea.
+- The iPhone has to be in the same room, more or less. In the next room it heard the PC too weakly,
+  took it for gone after 12 seconds and ended the transfer, all five times we tried 1.26 GB.
 - Speed depends on how long the iPhone stays on those channels, which the iPhone decides. An
   iPhone on a Wi-Fi network on any other channel is reached only while it's on 149 (or 44).
 - Sometimes the iPhone's share sheet needs reopening before the PC appears.
