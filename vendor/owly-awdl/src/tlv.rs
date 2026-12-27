@@ -26,6 +26,16 @@ pub mod kind {
     pub const VERSION: u8 = 21;
     pub const BLOOM_FILTER: u8 = 22;
     pub const ELECTION_PARAMS_V2: u8 = 24;
+    /// Apple's 6 GHz TLVs (32-35), not in Wireshark's dissector, laid out as an iPhone 17 Pro
+    /// sends them. Slots (32): the slots its sender spends on its 6 GHz channel, a bitmap.
+    pub const SIX_GHZ_SLOTS: u8 = 32;
+    /// The 6 GHz channels a node can move AWDL data to, after its infrastructure channel (33).
+    pub const SIX_GHZ_CHANNELS: u8 = 33;
+    /// A sender's offer to move AWDL data with one peer to 6 GHz and the peer's answer (34),
+    /// in a MIF to that peer.
+    pub const SIX_GHZ_NEGOTIATION: u8 = 34;
+    /// A sender's request (35): [1, 1] to move to 6 GHz, [1, 0] to stop.
+    pub const SIX_GHZ_REQUEST: u8 = 35;
 }
 
 /// Device classes in the Version TLV (AWDL-6).
@@ -43,6 +53,8 @@ pub const VERSION: u8 = 0x34;
 pub mod ext_flag {
     /// The node receives HE (Wi-Fi 6) PPDUs: an iPhone then sends it HE.
     pub const HE: u16 = 0x0100;
+    /// "WiFi 6E Support" in Wireshark's dissector: the node can move AWDL data to 6 GHz.
+    pub const WIFI_6E: u16 = 0x0800;
 }
 
 /// The longest host name kept from, or written to, an ARPA TLV.
@@ -307,6 +319,14 @@ pub struct Advert {
     pub version: Option<(u8, u8)>,
     pub ht: Option<HtCapabilities>,
     pub data_path: Option<DataPathState>,
+    /// [kind::SIX_GHZ_REQUEST]'s two bytes.
+    pub six_request: Option<[u8; 2]>,
+    /// [kind::SIX_GHZ_NEGOTIATION]'s ten bytes.
+    pub six_negotiation: Option<[u8; 10]>,
+    /// [kind::SIX_GHZ_SLOTS]' bitmap: bit i set when the sender is on its 6 GHz channel in slot i.
+    pub six_slots: Option<u16>,
+    /// The first (channel, operating class) in [kind::SIX_GHZ_CHANNELS].
+    pub six_ghz: Option<(u8, u8)>,
 }
 
 impl Advert {
@@ -333,6 +353,14 @@ impl Advert {
                 kind::VERSION => a.version = Some(parse_version(value)?),
                 kind::HT_CAPABILITIES => a.ht = Some(HtCapabilities::parse(value)?),
                 kind::DATA_PATH_STATE => a.data_path = Some(DataPathState::parse(value)?),
+                kind::SIX_GHZ_REQUEST if value.len() >= 2 => a.six_request = Some([value[0], value[1]]),
+                kind::SIX_GHZ_NEGOTIATION if value.len() >= 10 => {
+                    let mut n = [0; 10];
+                    n.copy_from_slice(&value[..10]);
+                    a.six_negotiation = Some(n);
+                }
+                kind::SIX_GHZ_SLOTS if value.len() >= 11 => a.six_slots = Some(Bytes(value).le16(9)?),
+                kind::SIX_GHZ_CHANNELS if value.len() >= 9 && value[6] > 0 => a.six_ghz = Some((value[7], value[8])),
                 // The sync tree's layout isn't known (docs/open-questions.md,
                 // item 11) and the election doesn't need it; the rest carry
                 // nothing a node acts on.
@@ -368,6 +396,11 @@ pub struct Own<'a> {
     pub infra_channel: Option<u8>,
     /// Data Path State extension flags ([ext_flag]).
     pub ext_flags: u16,
+    /// The 6 GHz channel to announce in a [kind::SIX_GHZ_CHANNELS] TLV, as (channel, operating
+    /// class), e.g. (17, 134) for channel 17 at 160 MHz. None sends no such TLV.
+    pub six_ghz: Option<(u8, u8)>,
+    /// The slots to announce on that channel ([kind::SIX_GHZ_SLOTS]), while data moves there.
+    pub six_slots: Option<u16>,
 }
 
 fn tlv(out: &mut Vec<u8>, kind: u8, value: impl FnOnce(&mut Vec<u8>)) {
@@ -428,6 +461,9 @@ pub fn put_channel_sequence(out: &mut Vec<u8>, own: &Own) {
         own.sequence.put(v);
         v.extend_from_slice(&[0, 0, 0]);
     });
+    if let (Some((ch, class)), Some(slots)) = (own.six_ghz, own.six_slots) {
+        put_six_ghz_slots(out, ch, class, slots);
+    }
 }
 
 /// Election Parameters, version 2.
@@ -519,6 +555,75 @@ pub fn put_vht_capabilities(out: &mut Vec<u8>, vht: &[u8; 12]) {
     });
 }
 
+/// The 6 GHz channels TLV (33), as an iPhone 17 Pro sends it: 1, three zero bytes, the
+/// infrastructure channel and its operating class (zeros for none), the count of 6 GHz channels,
+/// each as (channel, operating class), then five zero bytes.
+pub fn put_six_ghz_channels(out: &mut Vec<u8>, own: &Own, channel: u8, class: u8) {
+    tlv(out, kind::SIX_GHZ_CHANNELS, |v| {
+        v.extend_from_slice(&[1, 0, 0, 0]);
+        match own.infra_channel {
+            Some(ch) => v.extend_from_slice(&[ch, 128]),
+            None => v.extend_from_slice(&[0, 0]),
+        }
+        v.extend_from_slice(&[1, channel, class]);
+        v.extend_from_slice(&[0; 5]);
+    });
+}
+
+/// The 6 GHz slots TLV (32): two zero bytes, the operating class and channel (u16 each), 4, 8,
+/// 2 (unknown, as an iPhone 17 Pro sends them), the slot bitmap, two zero bytes.
+pub fn put_six_ghz_slots(out: &mut Vec<u8>, channel: u8, class: u8, slots: u16) {
+    tlv(out, kind::SIX_GHZ_SLOTS, |v| {
+        v.extend_from_slice(&[0, 0]);
+        v.le16(class as u16);
+        v.le16(channel as u16);
+        v.extend_from_slice(&[4, 8, 2]);
+        v.le16(slots);
+        v.extend_from_slice(&[0, 0]);
+    });
+}
+
+/// A MIF to one peer about moving to 6 GHz, in an iPhone's order: sync and election
+/// parameters, the channel sequence, Data Path State, then one 6 GHz TLV (kind, value),
+/// then the 6 GHz channels.
+pub fn put_six_ghz_message(out: &mut Vec<u8>, own: &Own, kind: u8, value: &[u8]) {
+    put_sync_params(out, own);
+    tlv(out, kind::CHANNEL_SEQUENCE, |v| {
+        own.sequence.put(v);
+        v.extend_from_slice(&[0, 0, 0]);
+    });
+    put_election_v1(out, own);
+    put_election_v2(out, own);
+    put_data_path_state_to_peer(out, own);
+    tlv(out, kind, |v| v.extend_from_slice(value));
+    if let Some((ch, class)) = own.six_ghz {
+        put_six_ghz_channels(out, own, ch, class);
+    }
+}
+
+/// Data Path State as an iPhone 17 Pro sends it in a MIF to one peer (flags 0x9f23): country and
+/// social channels, then its infrastructure BSSID and channel (zeros without Wi-Fi), its address
+/// as the infrastructure address, Unicast Options 1 (4 bytes), and the extension flags. Without
+/// these an iPhone ignored our answer to its 6 GHz offer.
+pub fn put_data_path_state_to_peer(out: &mut Vec<u8>, own: &Own) {
+    tlv(out, kind::DATA_PATH_STATE, |v| {
+        v.le16(0x9f23);
+        v.extend_from_slice(&own.country);
+        v.u8(0);
+        v.le16(match own.master_channel.0 {
+            6 => 0x0001,
+            44 => 0x0002,
+            _ => 0x0004,
+        });
+        v.extend_from_slice(&[0; 6]);
+        v.le16(own.infra_channel.unwrap_or(0) as u16);
+        v.mac(own.addr);
+        v.le16(4);
+        v.le32(1);
+        v.le16(own.ext_flags);
+    });
+}
+
 /// A PSF's or MIF's TLVs, in legacy's order. Only MIFs carry the HT
 /// capabilities and the host name.
 pub fn put_all(out: &mut Vec<u8>, own: &Own, mif: bool) {
@@ -533,6 +638,9 @@ pub fn put_all(out: &mut Vec<u8>, own: &Own, mif: bool) {
         }
         if let Some(vht) = &own.vht {
             put_vht_capabilities(out, vht);
+        }
+        if let Some((ch, class)) = own.six_ghz {
+            put_six_ghz_channels(out, own, ch, class);
         }
         put_arpa(out, own.name);
     }
@@ -571,6 +679,8 @@ mod tests {
             country: *b"X0",
             infra_channel: None,
             ext_flags: 0,
+            six_ghz: None,
+            six_slots: None,
         };
         let mut out = Vec::new();
         put_all(&mut out, &own, mif);

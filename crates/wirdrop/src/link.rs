@@ -109,6 +109,10 @@ impl Link {
             awdl.follow.push(Channel(far));
             awdl.follow.extend(same_80mhz(far));
         }
+        if usbfwd.six_ghz() {
+            awdl.six_ghz = cfg.tuning.awdl_six_ghz;
+            awdl.ext_flags |= owly_awdl::tlv::ext_flag::WIFI_6E;
+        }
         let interface = Interface {
             index: netif.index(),
             addr: netif.addr(),

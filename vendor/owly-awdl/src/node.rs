@@ -12,7 +12,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::channel::{Channel, SLOTS, Sequence};
+use crate::channel::{Channel, Encoding, SLOTS, Sequence};
 use crate::election::{Election, Ranking};
 use crate::frame::{self, Frame, Received};
 use crate::ip::Ipv6Packet;
@@ -155,6 +155,10 @@ pub struct Config {
     /// announces them. An iPhone on a Wi-Fi network on channel 161 spends half its slots there,
     /// away from our 149, and data with it moved at a third of the speed. Empty: never moves.
     pub follow: Vec<Channel>,
+    /// The 6 GHz channel to announce and move to, as (channel, operating class), e.g. (17, 134) for
+    /// channel 17 at 160 MHz: for a radio that can retune there as fast as to a [Config::follow] one.
+    /// [Action::Tune] names it by its number, which must not be a 2.4 or 5 GHz channel's.
+    pub six_ghz: Option<(u8, u8)>,
 }
 
 impl Config {
@@ -181,6 +185,7 @@ impl Config {
             ext_flags: 0,
             tx_addba: false,
             follow: Vec::new(),
+            six_ghz: None,
         }
     }
 }
@@ -256,6 +261,38 @@ const FOLLOW_IDLE_US: u64 = 1_500_000;
 const FOLLOW_KEEP_US: u64 = 300_000;
 /// How often whom to follow, and where, is looked at again.
 const FOLLOW_CHECK_US: u64 = 50_000;
+/// After agreeing to move to 6 GHz with a peer, the radio stays this long on its own channel, so
+/// the peer hears our MIFs announcing the 6 GHz slots before we leave.
+const SIX_TUNE_AFTER_US: u64 = 150_000;
+/// A peer that has neither announced 6 GHz slots nor sent data there this long after we agreed
+/// isn't coming; its offers are then ignored for SIX_BACKOFF_US. (An iPhone announces its slots
+/// about 130 ms after our answer.) One whose slots we never heard has gone when its data there
+/// stops this long.
+const SIX_JOIN_US: u64 = 1_200_000;
+/// A peer not heard at all this long has gone.
+const SIX_LOST_US: u64 = 3_000_000;
+const SIX_BACKOFF_US: u64 = 60_000_000;
+/// The slots first announced on 6 GHz, as an iPhone 17 Pro without Wi-Fi announces them: all but
+/// slots 2 and 10, which stay on our own channel. Once the peer announces its own, those.
+const SIX_SLOTS: u16 = 0xfbfb;
+/// Our answer to a peer's offer to move to 6 GHz (TLV 34), as an iPhone 17 Pro answers, and what
+/// it sends once there.
+const SIX_ANSWER: [u8; 10] = [1, 2, 0, 0, 0, 0, 2, 0, 0, 0];
+const SIX_THERE: [u8; 10] = [1, 2, 0, 0, 0, 0, 4, 0, 0, 0];
+/// An iPhone's offer. The same with 4 instead of 2 says it's leaving 6 GHz.
+const SIX_OFFER: [u8; 10] = [1, 1, 0, 0, 0, 0, 2, 0, 0, 0];
+/// A peer that sends us a bulk transfer gets [SIX_ANSWER] unasked this long after it began, and
+/// again until it moves: an iPhone 17 Pro then moved within 0.3 s (6 of 6), where its own offer has
+/// taken 11 s.
+const SIX_ASK_AFTER_US: u64 = 600_000;
+const SIX_ASK_EVERY_US: u64 = 500_000;
+const SIX_ASKS: u8 = 3;
+/// Ours go this far into a slot at least: an iPhone just back from another channel misses frames.
+const SIX_INTO_SLOT_US: u64 = 15_000;
+/// 6 GHz messages kept for the host to log at most.
+const SIX_NOTES: usize = 64;
+/// "In Pro Mode" in Data Path State's extension flags, which an iPhone sets while on 6 GHz.
+const EXT_PRO_MODE: u16 = 0x2000;
 /// Unicast packets waiting for their peer's slot at most. Beyond it the
 /// oldest is dropped, so a host should stop handing in packets while
 /// [`Node::backlog`] is this long, as legacy stopped reading `awdl0`.
@@ -286,6 +323,29 @@ struct Queued {
 /// A TCP segment (no IPv6 extension headers before it, as AirDrop's never have).
 fn is_tcp(p: &Ipv6Packet) -> bool {
     p.data.get(6) == Some(&6)
+}
+
+/// Getting a bulk transfer to us to 6 GHz ([Node::ask_six]).
+#[derive(Debug, Clone, Copy)]
+struct SixAsk {
+    peer: MacAddr,
+    /// How often we've asked, and when to next.
+    asked: u8,
+    next: Time,
+    /// It has moved during this transfer, or we agreed to: not asked again.
+    done: bool,
+}
+
+/// A message about 6 GHz heard or sent, for a host to log ([Node::take_six_notes]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SixNote {
+    pub src: MacAddr,
+    pub dst: MacAddr,
+    pub kind: u8,
+    pub value: Vec<u8>,
+    /// The slot of the round it fell in, and how far into it.
+    pub slot: usize,
+    pub into_us: u64,
 }
 
 /// Counts a packet to or from `peer` toward its bulk transfer, if it's a full-size TCP segment.
@@ -328,6 +388,11 @@ pub struct Node {
     /// The peer whose slots on [Config::follow] channels we spend with it, and the sequence we
     /// announce meanwhile.
     follow: Option<(MacAddr, Sequence)>,
+    six: Option<Six>,
+    /// A peer that didn't follow us to 6 GHz, and until when its offers are ignored.
+    six_backoff: Option<(MacAddr, Time)>,
+    six_ask: Option<SixAsk>,
+    six_notes: VecDeque<SixNote>,
     next_follow: Time,
     /// The channel the radio was last moved to.
     tuned: u8,
@@ -339,6 +404,44 @@ enum BaTx {
     Asked { at: Time, tries: u8 },
     Up,
     Refused { until: Time },
+}
+
+/// Moving AWDL data with one peer to 6 GHz ([Config::six_ghz]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Six {
+    pub peer: MacAddr,
+    /// When we agreed to its offer.
+    pub agreed: Time,
+    /// The radio goes there: from SIX_TUNE_AFTER_US after agreeing.
+    pub on: bool,
+    /// The slots spent there, bit i for slot i, and the peer has announced its own.
+    pub slots: u16,
+    pub joined: bool,
+    /// Its last data on 6 GHz.
+    pub heard: Option<Time>,
+    /// The channel sequence announced meanwhile: our own channel in the other slots.
+    sequence: Sequence,
+}
+
+impl Six {
+    /// The slots spent on 6 GHz. The rest go to `home`, or to the channel `theirs` names there if
+    /// it's in `follow` (an iPhone on a Wi-Fi network spends some on its channel).
+    fn set_slots(&mut self, slots: u16, home: Channel, theirs: Option<&Sequence>, follow: &[Channel]) {
+        self.slots = slots;
+        self.sequence = Sequence::empty(Encoding::OpClass);
+        for (i, slot) in self.sequence.slots.iter_mut().enumerate() {
+            if slots >> i & 1 == 0 {
+                let c = Channel(theirs.map_or(0, |s| s.channel(i)));
+                *slot = if follow.contains(&c) { c.slot() } else { home.slot() };
+            }
+        }
+        // The others keep hearing us on our own channel.
+        if self.sequence.count(home.0) == 0
+            && let Some(i) = [10, 2].into_iter().chain(0..SLOTS).find(|i| slots >> i & 1 == 0)
+        {
+            self.sequence.slots[i] = home.slot();
+        }
+    }
 }
 
 impl Node {
@@ -367,6 +470,10 @@ impl Node {
             ba_tx: BTreeMap::new(),
             ba_token: 0,
             follow: None,
+            six: None,
+            six_backoff: None,
+            six_ask: None,
+            six_notes: VecDeque::new(),
             next_follow: now,
             tuned,
         }
@@ -467,6 +574,30 @@ impl Node {
         self.follow
     }
 
+    /// The peer whose data moves to 6 GHz, if any.
+    pub fn six(&self) -> Option<Six> {
+        self.six
+    }
+
+    /// The 6 GHz messages heard and sent since the last call.
+    pub fn take_six_notes(&mut self) -> Vec<SixNote> {
+        self.six_notes.drain(..).collect()
+    }
+
+    fn note_six(&mut self, now: Time, src: MacAddr, dst: MacAddr, kind: u8, value: &[u8]) {
+        if self.six_notes.len() == SIX_NOTES {
+            self.six_notes.pop_front();
+        }
+        self.six_notes.push_back(SixNote {
+            src,
+            dst,
+            kind,
+            value: value.to_vec(),
+            slot: self.clock.slot(now) % SLOTS,
+            into_us: SLOT_US.saturating_sub(self.clock.next_slot_us(now)),
+        });
+    }
+
     fn next_seq(&mut self) -> u16 {
         let s = self.seq;
         self.seq = (s + 1) & 0x0fff;
@@ -523,7 +654,7 @@ impl Node {
                 tlvs,
                 ..
             } if header.src != self.cfg.addr => {
-                self.rx_action(now, rssi, header.src, subtype, tlvs, out)
+                self.rx_action(now, rssi, header.src, header.dst, subtype, tlvs, out)
             }
             Received::AddBaRequest {
                 header,
@@ -588,11 +719,13 @@ impl Node {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn rx_action(
         &mut self,
         now: Time,
         rssi: Option<i8>,
         src: MacAddr,
+        dst: MacAddr,
         subtype: u8,
         tlvs: &[u8],
         out: &mut Vec<Action>,
@@ -639,6 +772,191 @@ impl Node {
             out.push(Action::PeerUp(info));
             self.release_syns(src, out);
         }
+        if let Some(v) = advert.six_request {
+            self.note_six(now, src, dst, tlv::kind::SIX_GHZ_REQUEST, &v);
+        }
+        if let Some(v) = advert.six_negotiation {
+            self.note_six(now, src, dst, tlv::kind::SIX_GHZ_NEGOTIATION, &v);
+        }
+        if subtype == frame::subtype::MIF && dst == self.cfg.addr {
+            self.rx_six(now, src, &advert, out);
+        }
+    }
+
+    /// A peer's MIF to us about 6 GHz. An iPhone sending us a file offers it (TLV 35 [1, 1], then
+    /// TLV 34 [1, 1, ..]) and repeats the offer until answered; it ends it with TLV 35 [1, 0].
+    fn rx_six(&mut self, now: Time, src: MacAddr, advert: &Advert, out: &mut Vec<Action>) {
+        if !self.peers.get(&src).is_some_and(|p| p.valid) {
+            return;
+        }
+        if advert.six_request == Some([1, 0]) && self.six.is_some_and(|s| s.peer == src) {
+            self.end_six();
+            return;
+        }
+        if self.cfg.six_ghz.is_none() || self.six_backoff.is_some_and(|(m, until)| m == src && now < until) {
+            return;
+        }
+        let offer = advert.six_negotiation == Some(SIX_OFFER);
+        if !offer || self.six.is_some_and(|s| s.peer != src) {
+            return;
+        }
+        // Answered with our schedule as it is, as an iPhone answers; the 6 GHz one follows in our
+        // MIFs.
+        let f = self.six_message(now, src, tlv::kind::SIX_GHZ_NEGOTIATION, &SIX_ANSWER);
+        if self.six.is_none() {
+            // Its slots from an earlier transfer say nothing about this one.
+            if let Some(p) = self.peers.get_mut(&src) {
+                p.six_slots = None;
+            }
+            self.agree_six(src, now);
+        }
+        out.push(Action::Transmit { at: now, frame: f });
+    }
+
+    /// Data with `peer` moves to 6 GHz: agreed at `agreed`.
+    fn agree_six(&mut self, peer: MacAddr, agreed: Time) {
+        let mut six = Six {
+            peer,
+            agreed,
+            on: false,
+            slots: 0,
+            joined: false,
+            heard: None,
+            sequence: Sequence::empty(Encoding::OpClass),
+        };
+        six.set_slots(SIX_SLOTS, self.cfg.radio.channel, None, &[]);
+        self.follow = None;
+        self.sequence = six.sequence;
+        self.six = Some(six);
+        self.six_ask = Some(SixAsk {
+            peer,
+            asked: 0,
+            next: agreed,
+            done: true,
+        });
+    }
+
+    /// Gets the peer that's sending us a bulk transfer to 6 GHz.
+    fn ask_six(&mut self, now: Time, out: &mut Vec<Action>) {
+        let Some(channel) = self.cfg.six_ghz.filter(|_| self.six.is_none()) else {
+            return;
+        };
+        let sending = |p: &Peer, within: u64| {
+            p.valid
+                && p.six_ghz == Some(channel)
+                && p.bulk_in.is_some_and(|(_, last, n)| n >= FOLLOW_BULK && now.since(last) < within)
+        };
+        if let Some(a) = self.six_ask
+            && !self.peers.get(&a.peer).is_some_and(|p| sending(p, FOLLOW_IDLE_US))
+        {
+            self.six_ask = None;
+        }
+        if self.six_ask.is_none() {
+            let Some(p) = self.peers.values().find(|p| sending(p, FOLLOW_KEEP_US)) else {
+                return;
+            };
+            self.six_ask = Some(SixAsk {
+                peer: p.mac,
+                asked: 0,
+                next: p.bulk_in.map_or(now, |(began, ..)| began).plus(SIX_ASK_AFTER_US),
+                done: false,
+            });
+        }
+        let Some(mut a) = self.six_ask.filter(|a| !a.done) else {
+            return;
+        };
+        if self.six_backoff.is_some_and(|(m, until)| m == a.peer && now < until) {
+            return;
+        }
+        let Some(p) = self.peers.get(&a.peer) else { return };
+        // It has gone there on our answer: so do we, at once.
+        if a.asked > 0 && p.six_slots.is_some_and(|s| s != 0) {
+            self.agree_six(a.peer, Time(now.0.saturating_sub(SIX_TUNE_AFTER_US)));
+            return;
+        }
+        if now < a.next || a.asked == SIX_ASKS {
+            return;
+        }
+        // It hears us in the slots it spends on our channel, once back on it.
+        let next_slot = self.clock.next_slot_us(now);
+        if !self.same_channel(p, now) || next_slot < UNICAST_GUARD_US || SLOT_US.saturating_sub(next_slot) < SIX_INTO_SLOT_US {
+            let into = SLOT_US.saturating_sub(next_slot);
+            a.next = now.plus(if self.same_channel(p, now) && into < SIX_INTO_SLOT_US {
+                SIX_INTO_SLOT_US - into
+            } else {
+                next_slot + SIX_INTO_SLOT_US
+            });
+            self.six_ask = Some(a);
+            return;
+        }
+        a.asked += 1;
+        a.next = now.plus(SIX_ASK_EVERY_US);
+        self.six_ask = Some(a);
+        let f = self.six_message(now, a.peer, tlv::kind::SIX_GHZ_NEGOTIATION, &SIX_ANSWER);
+        out.push(Action::Transmit { at: now, frame: f });
+    }
+
+    /// Every slot on our own channel again; [Node::service_follow] moves the radio.
+    fn end_six(&mut self) {
+        self.six = None;
+        self.sequence = Sequence::fixed(self.cfg.radio.channel);
+    }
+
+    /// Goes there once our MIFs have announced it, takes on the slots the peer announces, and ends
+    /// it when the peer has.
+    fn service_six(&mut self, now: Time, out: &mut Vec<Action>) {
+        self.ask_six(now, out);
+        let Some(mut s) = self.six else { return };
+        if !s.on && now.since(s.agreed) >= SIX_TUNE_AFTER_US {
+            s.on = true;
+            self.six = Some(s);
+            let f = self.six_message(now, s.peer, tlv::kind::SIX_GHZ_NEGOTIATION, &SIX_THERE);
+            out.push(Action::Transmit { at: now, frame: f });
+        }
+        let Some(p) = self.peers.get(&s.peer) else {
+            self.end_six();
+            return;
+        };
+        match p.six_slots {
+            // Bits for slots we'd keep for others stay with us: none, so far (an iPhone keeps 2 and 10).
+            Some(theirs) if theirs != 0 => {
+                let before = (s.joined, s.slots, s.sequence);
+                s.joined = true;
+                s.set_slots(theirs, self.cfg.radio.channel, p.sequence.as_ref(), &self.cfg.follow);
+                if before != (true, s.slots, s.sequence) {
+                    self.sequence = s.sequence;
+                    self.six = Some(s);
+                }
+                if now.since(p.last_seen) > SIX_LOST_US {
+                    self.end_six();
+                }
+            }
+            // It was there and has gone back: over, or it gave up on 6 GHz.
+            _ if s.joined => self.end_six(),
+            _ if s.heard.is_some_and(|t| now.since(t) > SIX_JOIN_US) => self.end_six(),
+            _ if s.heard.is_none() && now.since(s.agreed) > SIX_JOIN_US => {
+                self.six_backoff = Some((s.peer, now.plus(SIX_BACKOFF_US)));
+                self.end_six();
+            }
+            _ => {}
+        }
+    }
+
+    /// A MIF to one peer carrying one 6 GHz TLV.
+    fn six_message(&mut self, now: Time, to: MacAddr, kind: u8, value: &[u8]) -> Frame {
+        self.note_six(now, self.cfg.addr, to, kind, value);
+        let seq = self.next_seq();
+        let own = self.own(now);
+        let bytes = frame::action_frame_to(to, self.cfg.addr, seq, frame::subtype::MIF, now.micros() as u32, |out| {
+            tlv::put_six_ghz_message(out, &own, kind, value)
+        });
+        self.stats.tx_action += 1;
+        Frame {
+            bytes,
+            to,
+            rate: TxRate::BASIC,
+            no_ack: false,
+        }
     }
 
     fn rx_data(
@@ -658,6 +976,11 @@ impl Node {
         };
         self.stats.rx_data += 1;
         let src = header.src;
+        if let Some(s) = self.six.as_mut().filter(|s| s.on && s.peer == src)
+            && self.cfg.six_ghz.is_some_and(|(c, _)| c == self.tuned)
+        {
+            s.heard = Some(now);
+        }
         let peer = self.peers.get_mut(&src);
         let (known, valid) = match peer {
             Some(p) => {
@@ -691,6 +1014,12 @@ impl Node {
                 && let Some(p) = self.peers.get_mut(&src)
             {
                 note_bulk(p, &packet, now);
+                if is_tcp(&packet) && packet.data.len() >= BULK_SEGMENT {
+                    p.bulk_in = Some(match p.bulk_in {
+                        Some((began, last, n)) if now.since(last) <= BULK_GAP_US => (began, now, n.saturating_add(1)),
+                        _ => (now, now, 1),
+                    });
+                }
             }
             if valid {
                 if packet.dst == self.cfg.addr && packet.is_echo_reply(ECHO_ID) {
@@ -764,6 +1093,7 @@ impl Node {
     }
 
     fn service(&mut self, now: Time, out: &mut Vec<Action>) {
+        self.service_six(now, out);
         self.service_follow(now, out);
         if now >= self.next_tick {
             self.tick(now, out);
@@ -869,11 +1199,12 @@ impl Node {
     /// if none would be left on our own channel, slot 10 (where Apple devices meet on it) stays,
     /// so the others keep hearing us.
     fn service_follow(&mut self, now: Time, out: &mut Vec<Action>) {
-        if self.cfg.follow.is_empty() || !self.fixed() {
+        if self.cfg.follow.is_empty() && self.cfg.six_ghz.is_none() || !self.fixed() {
             return;
         }
         let home = self.cfg.radio.channel;
-        if now >= self.next_follow {
+        // Slots on 6 GHz are agreed on with the peer instead ([Node::service_six]).
+        if self.six.is_none() && now >= self.next_follow {
             self.next_follow = now.plus(FOLLOW_CHECK_US);
             let active = |p: &&Peer| p.valid && p.bulk.is_some_and(|(t, n)| n >= FOLLOW_BULK && now.since(t) < FOLLOW_IDLE_US);
             let kept = self
@@ -923,7 +1254,11 @@ impl Node {
         };
         self.no_overlap = None;
         self.sequence = match (self.cfg.radio.presence, master) {
-            (Presence::Fixed, _) | (_, None) => self.follow.map_or(Sequence::fixed(home), |(_, s)| s),
+            (Presence::Fixed, _) | (_, None) => match (&self.six, self.follow) {
+                (Some(s), _) => s.sequence,
+                (None, Some((_, s))) => s,
+                (None, None) => Sequence::fixed(home),
+            },
             (Presence::Share, Some(theirs)) => {
                 let (ours, kept) = theirs.intersect(home.0);
                 if kept == 0 {
@@ -941,7 +1276,24 @@ impl Node {
 
     fn action_frame(&mut self, now: Time, subtype: u8) -> Frame {
         let seq = self.next_seq();
-        let own = Own {
+        let own = self.own(now);
+        let mif = subtype == frame::subtype::MIF;
+        let bytes = frame::action_frame(self.cfg.addr, seq, subtype, now.micros() as u32, |out| {
+            tlv::put_all(out, &own, mif)
+        });
+        self.stats.tx_action += 1;
+        Frame {
+            bytes,
+            to: MacAddr::BROADCAST,
+            rate: TxRate::BASIC,
+            no_ack: false,
+        }
+    }
+
+    /// What our TLVs say about us now.
+    fn own(&self, now: Time) -> Own<'_> {
+        let six = self.cfg.six_ghz;
+        Own {
             addr: self.cfg.addr,
             name: &self.cfg.name,
             devclass: DEVCLASS,
@@ -956,27 +1308,20 @@ impl Node {
             vht: self.cfg.vht_caps,
             country: self.cfg.country,
             infra_channel: self.cfg.infra_channel,
-            ext_flags: self.cfg.ext_flags,
-        };
-        let mif = subtype == frame::subtype::MIF;
-        let bytes = frame::action_frame(self.cfg.addr, seq, subtype, now.micros() as u32, |out| {
-            tlv::put_all(out, &own, mif)
-        });
-        self.stats.tx_action += 1;
-        Frame {
-            bytes,
-            to: MacAddr::BROADCAST,
-            rate: TxRate::BASIC,
-            no_ack: false,
+            ext_flags: self.cfg.ext_flags | if self.six.is_some() { EXT_PRO_MODE } else { 0 },
+            six_ghz: six,
+            six_slots: self.six.map(|s| s.slots),
         }
     }
 
     /// The channel we're on in slot `slot` as far as sending goes.
     fn own_channel(&self, slot: usize) -> u8 {
         if self.fixed() {
-            match &self.follow {
-                Some((_, s)) => s.channel(slot),
-                None => self.cfg.radio.channel.0,
+            match (&self.six, &self.follow) {
+                (Some(s), _) if s.slots >> (slot % SLOTS) & 1 == 0 => s.sequence.channel(slot),
+                (Some(s), _) if s.on => self.cfg.six_ghz.map_or(0, |(c, _)| c),
+                (Some(_), _) | (None, None) => self.cfg.radio.channel.0,
+                (None, Some((_, s))) => s.channel(slot),
             }
         } else {
             self.sequence.channel(slot)
@@ -986,7 +1331,11 @@ impl Node {
     fn same_channel(&self, peer: &Peer, t: Time) -> bool {
         let slot = self.clock.slot(t);
         let own = self.own_channel(slot);
-        let theirs = peer.sequence.map_or(0, |s| s.channel(slot));
+        // Its sequence is blank in the slots it spends on 6 GHz.
+        let theirs = match (peer.six_slots, self.cfg.six_ghz) {
+            (Some(b), Some((c, _))) if b >> (slot % SLOTS) & 1 == 1 => c,
+            _ => peer.sequence.map_or(0, |s| s.channel(slot)),
+        };
         own != 0 && own == theirs
     }
 
@@ -1152,8 +1501,17 @@ impl Node {
             t = t.min(r);
         }
         // At the next slot's start, to move the radio if its channel differs.
-        if self.follow.is_some() || self.tuned != self.cfg.radio.channel.0 {
+        if self.follow.is_some() || self.six.is_some() || self.tuned != self.cfg.radio.channel.0 {
             t = t.min(now.plus(self.clock.next_slot_us(now)));
+        }
+        if let Some(s) = self.six.filter(|s| !s.on) {
+            t = t.min(s.agreed.plus(SIX_TUNE_AFTER_US));
+        }
+        if let Some(a) = self.six_ask.filter(|a| !a.done && a.asked < SIX_ASKS && self.six.is_none()) {
+            // Past it when a backoff holds it back: then the tick will do.
+            if a.next > now {
+                t = t.min(a.next);
+            }
         }
         if !self.multicast.is_empty() {
             t = t.min(now.plus(self.multicast_wait(now).max(1)));

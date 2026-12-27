@@ -101,6 +101,19 @@ impl Chan {
         mhz(self.band, self.center)
     }
 
+    /// 6 GHz 주 채널 primary와 폭으로 채널. 6 GHz 20 MHz 채널은 1, 5, 9, ...이고 묶음은 1번에서
+    /// 시작합니다 (160 MHz면 1-29의 중심 15, 33-61의 47, ...).
+    pub fn six(primary: u8, bw: Bw) -> Self {
+        let span = match bw {
+            Bw::B20 => return Chan::narrow(Band::G6, primary),
+            Bw::B40 => 8,
+            Bw::B80 => 16,
+            Bw::B160 => 32,
+        };
+        let start = (primary.saturating_sub(1) / span) * span + 1;
+        Chan::new(Band::G6, start + (span - 4) / 2, primary, bw)
+    }
+
     /// BB 이득 표의 대역 (rtw89_get_subband_type, rtw89_subband_to_gain_band_be).
     fn gain_band(&self) -> usize {
         match (self.band, self.center) {
@@ -843,6 +856,8 @@ mod tests {
         assert_eq!(c.chan_idx(), 0x50);
         assert_eq!(c.gain_band(), 3);
         let c = Chan::new(Band::G6, 15, 17, Bw::B160);
+        assert_eq!(Chan::six(17, Bw::B160), c);
+        assert_eq!(Chan::six(37, Bw::B80).center, 39);
         assert_eq!(c.freq(), 6025);
         assert_eq!(c.pri_sb(), 4);
         assert_eq!(c.txsb(Bw::B20), 4);

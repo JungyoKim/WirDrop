@@ -17,6 +17,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const READY: &str = "usbfwd: ch ";
 /// 그 줄의 끝에, 다른 80 MHz로도 옮길 수 있으면 있는 말.
 const HOPS: &str = ", hops to channel ";
+const HOPS_SIX: &str = ", hops to 6 GHz channel ";
 
 /// usbfwd를 돌리는 방법. 기본값은 TP-Link Archer T3U Nano에서 재서 가장 좋았던 것이고, usbfwd는
 /// RTL8912AU(ipTIME BE6500UA)에도 같은 VHT 속도를 씁니다 (송신 출력 지수는 T3U에만 쓰고, RTL8912AU는
@@ -84,6 +85,7 @@ pub struct Usbfwd {
     child: Child,
     stop_file: PathBuf,
     hops: bool,
+    six_ghz: bool,
     /// 마지막에 선언해, Drop이 usbfwd에 멈추라고 한 뒤에 닫힙니다.
     _job: Option<KillOnClose>,
 }
@@ -138,6 +140,7 @@ impl Usbfwd {
             child,
             stop_file,
             hops: false,
+            six_ghz: false,
             _job: job,
         };
         let deadline = Instant::now() + opts.ready_timeout;
@@ -146,6 +149,7 @@ impl Usbfwd {
                 Ok(line) => {
                     tracing::info!("{line}");
                     usbfwd.hops = line.contains(HOPS);
+                    usbfwd.six_ghz = line.contains(HOPS_SIX);
                     return Ok(usbfwd);
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) | Err(mpsc::RecvTimeoutError::Timeout) if !usbfwd.is_running() => {
@@ -164,6 +168,11 @@ impl Usbfwd {
     /// [UsbfwdOptions::far]의 채널로도 옮길 수 있는지.
     pub fn hops(&self) -> bool {
         self.hops
+    }
+
+    /// 6 GHz로도 옮길 수 있는지 (환경 변수 USBFWD_SIX_GHZ).
+    pub fn six_ghz(&self) -> bool {
+        self.six_ghz
     }
 
     pub fn is_running(&mut self) -> bool {

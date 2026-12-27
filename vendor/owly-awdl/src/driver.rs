@@ -169,6 +169,7 @@ where
                 full: false,
                 overlap: None,
                 following: None,
+                six: None,
                 slots: Vec::new(),
                 slots_checked: Time(1),
                 tx: TxStats::default(),
@@ -253,6 +254,9 @@ struct Driver<A, N> {
     overlap: Option<(MacAddr, u8)>,
     /// The peer followed and our sequence meanwhile, as last logged ([Node::following]).
     following: Option<(MacAddr, [u8; 16])>,
+    /// The peer on 6 GHz, the slots, and whether they're the ones it announced, as last logged
+    /// ([Node::six]).
+    six: Option<(MacAddr, u16, bool)>,
     /// Each peer's slots on our channel, as last logged, and when they were last looked at.
     slots: Vec<(MacAddr, usize)>,
     slots_checked: Time,
@@ -324,6 +328,7 @@ impl<A: Air, N: Netif> Driver<A, N> {
         }
         self.log_overlap();
         self.log_following();
+        self.log_six();
         self.log_slots();
     }
 
@@ -339,6 +344,34 @@ impl<A: Air, N: Netif> Driver<A, N> {
             None => tracing::info!("back on our own channel in every slot ({} radio moves so far)", self.node.stats().tunes),
         }
         self.following = now;
+    }
+
+    /// Says when data with a peer moves to 6 GHz, in which slots, and when it's back.
+    fn log_six(&mut self) {
+        for n in self.node.take_six_notes() {
+            let hex: String = n.value.iter().map(|b| std::format!("{b:02x}")).collect();
+            tracing::info!(
+                "6 GHz message {} > {}: TLV {} {hex}, slot {} +{:.1} ms",
+                n.src,
+                n.dst,
+                n.kind,
+                n.slot,
+                n.into_us as f64 / 1e3
+            );
+        }
+        let now = self.node.six().map(|s| (s.peer, s.slots, s.joined));
+        if now == self.six {
+            return;
+        }
+        match now {
+            Some((m, slots, joined)) => tracing::info!(
+                "6 GHz with {m}: {} of 16 slots (0x{slots:04x}, {})",
+                slots.count_ones(),
+                if joined { "the peer's" } else { "agreed" }
+            ),
+            None => tracing::info!("6 GHz over ({} radio moves so far)", self.node.stats().tunes),
+        }
+        self.six = now;
     }
 
     /// Says when a peer changes how many slots it spends on our channel: an iPhone raises it

@@ -300,8 +300,21 @@ async fn session(pipe: &mut Pipe, cfg: &mut EngineConfig, firewall: &mut Option<
     if crate::win::find_adapter().is_some_and(|a| a.contains("RTL8912AU")) {
         link_cfg.tuning.awdl_ext_flags |= wirdrop::owly_awdl::tlv::ext_flag::HE;
         link_cfg.tuning.amsdu_max_frame = None;
+        // 큰 파일을 받는 동안 6 GHz 17번 160 MHz로 옮겨 갈 수 있다고 알립니다. 149에서만 확인했습니다.
+        if cfg.six_ghz && channel == 149 {
+            link_cfg.tuning.awdl_six_ghz = Some((17, 134));
+            link_cfg.usbfwd.env.push(("USBFWD_SIX_GHZ".into(), "17/160".into()));
+        }
     }
     tracing::info!("AWDL extension flags 0x{:04x}", link_cfg.tuning.awdl_ext_flags);
+    tracing::info!(
+        "receiving over 6 GHz: {}",
+        if link_cfg.tuning.awdl_six_ghz.is_some() {
+            "where allowed"
+        } else {
+            "off"
+        }
+    );
     tracing::info!(
         "following a peer's other channel: {}",
         if link_cfg.tuning.follow_channels { "on" } else { "off" }

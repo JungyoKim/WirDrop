@@ -56,6 +56,9 @@ pub struct Tuning {
     pub follow_channels: bool,
     /// 상대가 36~48에 두는 슬롯도 따라갑니다 (149에서 만날 때, 빠르게 옮길 수 있는 어댑터만).
     pub follow_far: bool,
+    /// 6 GHz로 옮길 수 있다고 알리는 채널 (채널, 운용 등급), 예: (17, 134) = 17번 160 MHz.
+    /// 무선이 그 채널로 빠르게 오갈 수 있을 때만 씁니다.
+    pub awdl_six_ghz: Option<(u8, u8)>,
 }
 
 impl Tuning {
@@ -78,6 +81,7 @@ impl Tuning {
             awdl_ext_flags: 0,
             follow_channels: true,
             follow_far: true,
+            awdl_six_ghz: None,
         }
     }
 }

@@ -205,6 +205,9 @@ pub struct EngineConfig {
     /// Windows 설정의 국가 또는 지역 (ISO 3166 두 글자): 어댑터의 송신 출력 규제.
     #[serde(default)]
     pub country: Option<String>,
+    /// 큰 파일을 받을 때 6 GHz로 옮겨도 됩니다 (그럴 수 있는 어댑터에서).
+    #[serde(default = "yes")]
+    pub six_ghz: bool,
 }
 
 fn yes() -> bool {

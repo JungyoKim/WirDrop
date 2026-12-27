@@ -67,6 +67,8 @@ fn frame_from(
         country: *b"X0",
         infra_channel: None,
         ext_flags: 0,
+        six_ghz: None,
+        six_slots: None,
     };
     frame::action_frame(mac, 1, kind, 0, |out| {
         tlv::put_all(out, &own, kind == subtype::MIF)
@@ -252,6 +254,233 @@ fn a_fixed_radio_follows_a_peer_to_its_other_channel_while_tcp_flows() {
     assert_eq!(n.following(), None);
     assert_eq!(n.sequence().channels(), [149; SLOTS]);
     assert_eq!(tuned, 149);
+}
+
+/// A MIF from the phone about 6 GHz: to us with one of the messages, or its own full one.
+fn six_from_phone(message: Option<(u8, &[u8])>, slots: Option<u16>, sequence: &Sequence) -> Vec<u8> {
+    let e = Election::own(PHONE);
+    let own = Own {
+        addr: PHONE,
+        name: "iPhone",
+        devclass: tlv::devclass::IOS,
+        channel: 149,
+        master_channel: Channel(149),
+        next_tu: 64,
+        aw_counter: 400,
+        psf_interval_tu: 110,
+        sequence,
+        election: &e,
+        ht: None,
+        vht: None,
+        country: *b"X0",
+        infra_channel: None,
+        ext_flags: 0,
+        six_ghz: Some((17, 134)),
+        six_slots: slots,
+    };
+    match message {
+        Some((kind, value)) => frame::action_frame_to(US, PHONE, 1, subtype::MIF, 0, |out| tlv::put_six_ghz_message(out, &own, kind, value)),
+        None => frame::action_frame(PHONE, 1, subtype::MIF, 0, |out| tlv::put_all(out, &own, true)),
+    }
+}
+
+/// What one of our action frames says.
+fn said(f: &frame::Frame) -> tlv::Advert {
+    match frame::parse(&f.bytes) {
+        Ok(frame::Received::Action { tlvs, .. }) => tlv::Advert::parse(tlvs).expect("TLVs"),
+        _ => panic!("not an action frame"),
+    }
+}
+
+/// Config::six_ghz: a sending iPhone offers to move to 6 GHz, we answer it, announce the slots,
+/// and move the radio at each slot's start: first in the slots we announced, then in the phone's
+/// own, and back for good once it announces none.
+#[test]
+fn data_moves_to_6_ghz_in_the_slots_the_phone_announces() {
+    let radio = RadioConstraints {
+        channel: Channel(149),
+        presence: Presence::Fixed,
+    };
+    let mut cfg = Config::new(US, "owly", radio);
+    cfg.six_ghz = Some((17, 134));
+    cfg.ext_flags = tlv::ext_flag::HE | tlv::ext_flag::WIFI_6E;
+    let mut n = Node::new(cfg, START);
+    let t = meet(&mut n, &seq([149; SLOTS]));
+    let tunes = |a: &[Action]| a.iter().filter_map(|a| match a { Action::Tune(c) => Some(c.0), _ => None }).collect::<Vec<_>>();
+    let offer = six_from_phone(Some((tlv::kind::SIX_GHZ_NEGOTIATION, &[1, 1, 0, 0, 0, 0, 2, 0, 0, 0])), None, &seq([149; SLOTS]));
+
+    let a = feed(&mut n, t, &offer);
+    let answers: Vec<_> = transmits(&a).into_iter().filter(|f| f.to == PHONE).map(said).collect();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0].six_negotiation, Some([1, 2, 0, 0, 0, 0, 2, 0, 0, 0]));
+    assert!(tunes(&a).is_empty(), "announced first");
+    let Some(Action::ArmTimer(next)) = a.last() else { panic!("no timer") };
+    assert!(next.since(t) <= 150_000);
+
+    // The slots a radio is in from `at` on, over one round of the sequence.
+    let round = |n: &mut Node, mut at: Time, mut on: u8| {
+        let mut seen = [0u8; SLOTS];
+        for _ in 0..SLOTS + 1 {
+            for c in tunes(&tick(n, at)) {
+                on = c;
+            }
+            seen[n.clock().slot(at) % SLOTS] = on;
+            at = at.plus(n.clock().next_slot_us(at) + 500);
+        }
+        (seen, at, on)
+    };
+    let t = t.plus(150_000);
+    // The phone's MIF announces every slot but 2 and 10.
+    let home = |b: u16| seq(std::array::from_fn(|i| if b >> i & 1 == 1 { 0 } else { 149 }));
+    let a = feed(&mut n, t, &six_from_phone(None, Some(0xfbfb), &home(0xfbfb)));
+    let on = tunes(&a).last().copied().unwrap_or(149);
+    let (seen, t, on) = round(&mut n, t, on);
+    assert_eq!(seen, std::array::from_fn(|i| if i == 2 || i == 10 { 149 } else { 17 }));
+    assert_eq!(n.sequence().channels(), std::array::from_fn(|i| if i == 2 || i == 10 { 149 } else { 0 }));
+
+    // On a Wi-Fi network it keeps more slots on 149: so do we.
+    let a = feed(&mut n, t, &six_from_phone(None, Some(0x3b3b), &home(0x3b3b)));
+    let on = tunes(&a).last().copied().unwrap_or(on);
+    let (seen, t, _) = round(&mut n, t, on);
+    assert_eq!(seen, std::array::from_fn(|i| if 0x3b3b >> i & 1 == 1 { 17 } else { 149 }));
+    assert_eq!(n.six().map(|s| s.slots), Some(0x3b3b));
+
+    // Our frames to it wait for a slot we share: none is held back on 6 GHz.
+    let mut at = t;
+    while n.clock().slot(at) % SLOTS != 4 {
+        at = at.plus(n.clock().next_slot_us(at) + 500);
+        tick(&mut n, at);
+    }
+    assert!(n.may_send(PHONE, at.plus(SLOT_US / 2)));
+
+    // It's back on 149 in every slot: so are we.
+    let a = feed(&mut n, at, &six_from_phone(None, None, &seq([149; SLOTS])));
+    assert_eq!(tunes(&a), [149]);
+    assert_eq!(n.six(), None);
+    assert_eq!(n.sequence().channels(), [149; SLOTS]);
+
+    // One that agrees and then doesn't come: back after 1.2 s, and no answer for a minute.
+    let t = at.plus(10_000_000);
+    feed(&mut n, t, &phone_frame(subtype::MIF, &seq([149; SLOTS]), 400, 64));
+    feed(&mut n, t, &offer);
+    assert!(n.six().is_some());
+    let mut at = t;
+    let mut on = 149;
+    while at.since(t) < 1_300_000 {
+        for c in tunes(&tick(&mut n, at)) {
+            on = c;
+        }
+        at = at.plus(n.clock().next_slot_us(at) + 500);
+    }
+    assert_eq!((n.six(), on), (None, 149));
+    feed(&mut n, at, &phone_frame(subtype::MIF, &seq([149; SLOTS]), 400, 64));
+    feed(&mut n, at, &offer);
+    assert_eq!(n.six(), None);
+}
+
+/// An iPhone on a Wi-Fi network spends the slots it keeps off 6 GHz on two channels.
+#[test]
+fn on_6_ghz_it_follows_the_phone_to_its_wifi_channel_too() {
+    let radio = RadioConstraints {
+        channel: Channel(149),
+        presence: Presence::Fixed,
+    };
+    let mut cfg = Config::new(US, "owly", radio);
+    cfg.six_ghz = Some((17, 134));
+    cfg.follow = vec![Channel(153), Channel(157), Channel(161)];
+    cfg.ext_flags = tlv::ext_flag::HE | tlv::ext_flag::WIFI_6E;
+    let mut n = Node::new(cfg, START);
+    let t = meet(&mut n, &seq([149; SLOTS]));
+    let all = seq([149; SLOTS]);
+    let message = |value: &[u8]| six_from_phone(Some((tlv::kind::SIX_GHZ_NEGOTIATION, value)), None, &all);
+    // What it says after a transfer, leaving 6 GHz, is no offer.
+    feed(&mut n, t, &message(&[1, 1, 0, 0, 0, 0, 4, 0, 0, 0]));
+    assert_eq!(n.six(), None);
+    feed(&mut n, t, &message(&[1, 1, 0, 0, 0, 0, 2, 0, 0, 0]));
+    let t = t.plus(150_000);
+    tick(&mut n, t);
+    let theirs: [u8; SLOTS] = [0, 0, 149, 0, 0, 0, 161, 161, 0, 0, 149, 0, 0, 0, 161, 161];
+    let mif = six_from_phone(None, Some(0x3b3b), &seq(theirs));
+    let round = |n: &mut Node, mut at: Time| {
+        let mut on = None;
+        let mut seen = [0u8; SLOTS];
+        for _ in 0..2 * SLOTS + 1 {
+            for a in tick(n, at) {
+                if let Action::Tune(c) = a {
+                    on = Some(c.0);
+                }
+            }
+            seen[n.clock().slot(at) % SLOTS] = on.unwrap_or(0);
+            at = at.plus(n.clock().next_slot_us(at) + 500);
+        }
+        seen
+    };
+    feed(&mut n, t, &mif);
+    let seen = round(&mut n, t);
+    assert_eq!(seen, theirs.map(|c| if c == 0 { 17 } else { c }));
+    assert_eq!(n.sequence().channels(), theirs);
+}
+
+/// A node with a 6 GHz channel, its phone that can use it too sending it a bulk transfer
+/// since the returned time, and everything it sent about 6 GHz while the phone kept sending, with
+/// the phone answering as `answer` says to each message.
+fn asked_for_6_ghz(answer: impl Fn(&[Option<[u8; 10]>]) -> Option<Vec<u8>>, for_us: u64) -> (Node, Vec<(u64, tlv::Advert)>) {
+    let radio = RadioConstraints {
+        channel: Channel(149),
+        presence: Presence::Fixed,
+    };
+    let mut cfg = Config::new(US, "owly", radio);
+    cfg.six_ghz = Some((17, 134));
+    cfg.ext_flags = tlv::ext_flag::HE | tlv::ext_flag::WIFI_6E;
+    let mut n = Node::new(cfg, START);
+    let t = meet(&mut n, &seq([149; SLOTS]));
+    feed(&mut n, t, &six_from_phone(None, None, &seq([149; SLOTS])));
+    let segment = data_from_phone(&tcp_segment());
+    let mut said_of_six: Vec<(u64, tlv::Advert)> = Vec::new();
+    let mut at = t;
+    while at.since(t) < for_us {
+        at = at.plus(2_000);
+        let mut heard = feed(&mut n, at, &segment);
+        heard.extend(tick(&mut n, at));
+        let sent: Vec<_> = transmits(&heard).into_iter().filter(|f| f.to == PHONE).cloned().collect();
+        for f in sent {
+            let Ok(frame::Received::Action { tlvs, .. }) = frame::parse(&f.bytes) else { continue };
+            let a = tlv::Advert::parse(tlvs).expect("TLVs");
+            if a.six_negotiation.is_none() && a.six_request.is_none() {
+                continue;
+            }
+            said_of_six.push((at.since(t), a));
+            let so_far: Vec<_> = said_of_six.iter().map(|(_, a)| a.six_negotiation).collect();
+            if let Some(reply) = answer(&so_far) {
+                at = at.plus(1_000);
+                feed(&mut n, at, &reply);
+            }
+        }
+        if n.six().is_some() {
+            break;
+        }
+    }
+    (n, said_of_six)
+}
+
+#[test]
+fn a_phone_sending_a_bulk_transfer_is_asked_to_6_ghz() {
+    const ANSWER: [u8; 10] = [1, 2, 0, 0, 0, 0, 2, 0, 0, 0];
+
+    // Nothing from the phone: asked three times, half a second apart, and then left alone.
+    let (n, said) = asked_for_6_ghz(|_| None, 9_000_000);
+    assert_eq!(n.six(), None);
+    assert!((600_000..700_000).contains(&said[0].0), "{}", said[0].0);
+    let all: Vec<_> = said.iter().map(|(_, a)| (a.six_request, a.six_negotiation)).collect();
+    assert_eq!(all, [(None, Some(ANSWER)); 3]);
+    assert!(said.windows(2).all(|w| (500_000..600_000).contains(&(w[1].0 - w[0].0))));
+
+    // It takes our answer, and says so in its next MIF.
+    let away = seq(std::array::from_fn(|i| if i == 2 || i == 10 { 149 } else { 0 }));
+    let gone = six_from_phone(None, Some(0xfbfb), &away);
+    let (n, said) = asked_for_6_ghz(|so_far| (so_far.len() == 1).then(|| gone.clone()), 9_000_000);
+    assert_eq!(said[0].1.six_negotiation, Some(ANSWER));
+    assert!(n.six().is_some_and(|s| s.joined && s.on && s.slots == 0xfbfb), "{:?}", n.six());
 }
 
 // spec: AWDL-12

@@ -453,6 +453,8 @@ struct Relay {
     /// 처음 채널과 지금 주 채널 ([Radio::tune]으로 옮김).
     home: u8,
     primary: AtomicU8,
+    /// [Config::six_ghz]로 오갈 수 있으면 그 주 채널 (아니면 0).
+    six: AtomicU8,
     /// AWDL 상대마다 부드럽게 한 RSSI(0-100)와 마지막으로 들린 때: 가장 약한 것이 수신 이득의
     /// 한계를 정합니다.
     peers: Mutex<HashMap<[u8; 6], (f32, Instant)>>,
@@ -671,6 +673,7 @@ impl Relay {
             ack_quiet_us: 0,
             home: channel,
             primary: AtomicU8::new(channel),
+            six: AtomicU8::new(0),
             up: Mutex::new(Vec::with_capacity(UP_MAX)),
             up_batch: true,
             ack_event: wait::Event::new(),
@@ -1031,6 +1034,12 @@ impl Relay {
             .retain(|_, r| r.stored > 0 || now.saturating_duration_since(r.last) < QUIET);
         let peers = self.peers.lock().unwrap();
         self.rate_step.lock().unwrap().retain(|(mac, _), _| peers.contains_key(mac));
+    }
+
+    /// 지금 6 GHz에 있는지.
+    fn on_six(&self) -> bool {
+        let six = self.six.load(Relaxed);
+        six != 0 && self.primary.load(Relaxed) == six
     }
 
     // ---- 받기
@@ -1952,6 +1961,14 @@ fn run() -> io::Result<()> {
     let agg_spec = std::env::var("USBFWD_TX_AGG").unwrap_or_default();
     let agg_field = |i: usize| agg_spec.split('/').nth(i).and_then(|m| m.trim().parse::<usize>().ok());
     let usb_tx_agg = wirdrop_radio::rtl8922a::TxAgg::new(agg_field(0).unwrap_or(16), agg_field(1).unwrap_or(20) << 10);
+    // RTL8912AU: 빠르게 오갈 6 GHz 채널, "주 채널/MHz" (예: 17/160).
+    let six_ghz = std::env::var("USBFWD_SIX_GHZ").ok().filter(|_| rtw89).and_then(|s| {
+        let mut it = s.split('/').map(|x| x.trim().parse::<u16>().ok());
+        match (it.next().flatten(), it.next().flatten()) {
+            (Some(p @ 15..=29), Some(mhz @ (20 | 40 | 80 | 160))) => Some((p as u8, mhz)),
+            _ => None,
+        }
+    });
     let cfg = Config {
         usb,
         channel,
@@ -1969,6 +1986,7 @@ fn run() -> io::Result<()> {
         country,
         usb_tx_agg,
         far,
+        six_ghz,
         ..Config::default()
     };
     let mut radio = Radio::open(cfg.clone())?;
@@ -1987,6 +2005,7 @@ fn run() -> io::Result<()> {
         up_batch: env_num::<u32>("USBFWD_UP_BATCH").unwrap_or(1) != 0,
         ..Relay::idle(ours, sock, channel)
     };
+    relay.six.store(radio.six_primary().unwrap_or(0), Relaxed);
     if tx_ba {
         if radio.rtw89().is_some() {
             log!(
@@ -2010,7 +2029,7 @@ fn run() -> io::Result<()> {
     voice_access(&radio);
     let fmt_vht = |v: Option<Vht>| v.map(Vht::name).unwrap_or_else(|| "off".into());
     log!(
-        "ch {channel}/{bw} MHz, mac {}, ack responder armed, retries {}, data {}, ack {}, far {}, reorder {reorder_ms} ms, ack pacing {ack_quiet_us}/{ack_hold_us} us, UDP 127.0.0.1:{port} <-> {peer}{}",
+        "ch {channel}/{bw} MHz, mac {}, ack responder armed, retries {}, data {}, ack {}, far {}, reorder {reorder_ms} ms, ack pacing {ack_quiet_us}/{ack_hold_us} us, UDP 127.0.0.1:{port} <-> {peer}{}{}",
         mac_str(&ours),
         radio.cfg.retry_limit,
         he_data.map_or_else(|| fmt_vht(vht), |(n, m)| format!("HE {n}/{m}")),
@@ -2018,7 +2037,8 @@ fn run() -> io::Result<()> {
         far_vht.name(),
         // 호스트가 이 말을 보고 그 채널의 슬롯도 따라갑니다.
         far.filter(|_| radio.can_hop())
-            .map_or_else(String::new, |c| format!(", hops to channel {c}"))
+            .map_or_else(String::new, |c| format!(", hops to channel {c}")),
+        radio.six_primary().map_or_else(String::new, |c| format!(", hops to 6 GHz channel {c}"))
     );
 
     // 다시 올린 때들: 2분에 다섯 번이면 칩이 아니라 먼 상대의 약한 링크로 보고 2분 동안 보지 않습니다.
@@ -2208,6 +2228,8 @@ fn move_primary(radio: &Radio, relay: &Relay, ch: u8) {
             }
         }
         Err(e) => {
+            // 어디에 있는지 모르니, 있던 채널을 다시 청해도 옮기게 합니다.
+            relay.primary.store(0, Relaxed);
             if s.move_fail.fetch_add(1, Relaxed) < 3 {
                 log!("primary channel {ch}: {e}");
             }
@@ -2400,6 +2422,10 @@ fn tx_loop(
         let use_vht = v.filter(|_| unicast_data).map(|v| relay.rate_for(&f[4..10], v));
         let agg = relay.prepare_tx(&mut d) && use_vht.is_some();
         let r = match use_vht {
+            // 6 GHz에는 VHT가 없습니다. TCP ACK는 어느 상대나 받는 24 Mbps로 (길이가 짧아 걸리는 시간은
+            // HE와 같습니다), 데이터는 낮은 출력 한도에 맞춰 MCS7로.
+            Some(_) if relay.on_six() && pure => TxRate::legacy(48),
+            Some(_) if relay.on_six() => TxRate::he(2, 7, bw_code, true, true),
             // 낮춘 속도를 받지 않은(신호가 센) 상대에게 가는 데이터는 HE로.
             Some(rv) if !pure && v.is_some_and(|v| (v.nss, v.mcs) == (rv.nss, rv.mcs)) && he_data.is_some() => {
                 let (nss, mcs) = he_data.unwrap_or((2, 7));

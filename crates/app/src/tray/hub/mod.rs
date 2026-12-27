@@ -476,6 +476,7 @@ impl Hub {
             hevc,
             heif,
             country: crate::win::country(),
+            six_ghz: self.settings.six_ghz,
         }
     }
 

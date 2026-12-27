@@ -312,8 +312,20 @@ pub fn action_frame(
     time: u32,
     tlvs: impl FnOnce(&mut Vec<u8>),
 ) -> Vec<u8> {
+    action_frame_to(MacAddr::BROADCAST, src, seq, subtype, time, tlvs)
+}
+
+/// [action_frame] to one receiver.
+pub fn action_frame_to(
+    dst: MacAddr,
+    src: MacAddr,
+    seq: u16,
+    subtype: u8,
+    time: u32,
+    tlvs: impl FnOnce(&mut Vec<u8>),
+) -> Vec<u8> {
     let mut out = Vec::with_capacity(512);
-    put_header(&mut out, fc::ACTION, MacAddr::BROADCAST, src, seq);
+    put_header(&mut out, fc::ACTION, dst, src, seq);
     out.u8(CATEGORY_VENDOR);
     out.extend_from_slice(&OUI);
     out.u8(AWDL_TYPE);

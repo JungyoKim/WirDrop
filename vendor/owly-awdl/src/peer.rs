@@ -41,6 +41,12 @@ pub struct Peer {
     /// The bulk transfer with it, if one runs: when its last full-size TCP segment went to it or
     /// came from it, and how many have in this run ([crate::node]'s BULK_GAP_US apart at most).
     pub bulk: Option<(Time, u32)>,
+    /// The bulk transfer it's sending us: when it began, its last segment, and how many so far.
+    pub bulk_in: Option<(Time, Time, u32)>,
+    /// The 6 GHz channel it says it can use, with its operating class (TLV 33 in its full MIFs).
+    pub six_ghz: Option<(u8, u8)>,
+    /// The slots it last said it spends on its 6 GHz channel (TLV 32 in its full MIFs).
+    pub six_slots: Option<u16>,
 }
 
 /// What a host is told about a peer that has turned valid.
@@ -74,6 +80,9 @@ impl Peer {
             rx_unicast: 0,
             rx_multicast: 0,
             bulk: None,
+            bulk_in: None,
+            six_ghz: None,
+            six_slots: None,
         }
     }
 
@@ -113,6 +122,12 @@ impl Peer {
         }
         if let Some(infra) = a.data_path.and_then(|d| d.infra) {
             self.infra = Some(infra);
+        }
+        // A full MIF (one with its name) says whether it's on 6 GHz; the ones about moving there
+        // to a single peer don't.
+        if mif && a.name.is_some() {
+            self.six_slots = a.six_slots;
+            self.six_ghz = a.six_ghz;
         }
         if let Some(e) = a.election
             && (a.election_v2 || !self.v2)

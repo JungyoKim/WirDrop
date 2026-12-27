@@ -173,6 +173,14 @@ impl TxPowerTables {
             .unwrap_or([REGD_WW; 3])
     }
 
+    /// 6 GHz 채널 c를 기기끼리 써도 되는지: 그 나라의 규제에 가장 낮은 등급(VLP)의 한도가 있을 때만.
+    /// 6 GHz를 열지 않은 나라(중국 등)와 공유기를 거쳐야만 쓰는 나라(칠레)에는 없고, 모르는 나라도 안 됩니다.
+    fn six_allowed(&self, regd: &[u8; 3], c: &Chan) -> bool {
+        let r = regd[Band::G6 as usize];
+        let limit = (Band::G6 as u8, c.bw as u8, 0, RS_MCS, 0, r, REG6_VLP, ch_idx(Band::G6, c.center));
+        r != REGD_WW && self.lmt.contains_key(&limit)
+    }
+
     /// rtw89_phy_read_txpwr_byrate (MAC 단위).
     fn byrate(&self, band: Band, bw: u8, rs: u8, ofdma: u8, nss: u8, idx: u8) -> i8 {
         let band = if rs == RS_CCK { Band::G2 } else { band };
@@ -244,6 +252,11 @@ impl Rtl8922a {
             );
         }
         Some(s)
+    }
+
+    /// 이 칩을 켠 나라에서 6 GHz 채널 c를 써도 되는지 ([TxPowerTables::six_allowed]).
+    pub fn six_allowed(&self, c: &Chan) -> bool {
+        self.txpwr.as_ref().is_some_and(|(t, regd)| t.six_allowed(regd, c))
     }
 
     /// 채널 c의 송신 출력을 씁니다 (rtw8922a_set_txpwr). regd는 [TxPowerTables::regd_of]에서.
@@ -420,5 +433,18 @@ mod tests {
         let t = TxPowerTables::load(super::super::FIRMWARE, 0, 1).unwrap();
         assert!(!t.byr.is_empty() && !t.lmt.is_empty() && !t.lmt_ru.is_empty());
         assert_eq!(t.regd_of(Some(*b"KR")), [6, 6, 6]);
+    }
+
+    #[test]
+    fn six_ghz_only_where_devices_may_use_it() {
+        let t = TxPowerTables::load(super::super::FIRMWARE, 0, 1).unwrap();
+        let c = Chan::six(17, Bw::B160);
+        for country in [b"KR", b"US", b"CA", b"AU", b"JP", b"DE", b"GB", b"kr"] {
+            assert!(t.six_allowed(&t.regd_of(Some(*country)), &c), "{}", country.escape_ascii());
+        }
+        for country in [b"CN", b"RU", b"IN", b"UA", b"CL", b"XX"] {
+            assert!(!t.six_allowed(&t.regd_of(Some(*country)), &c), "{}", country.escape_ascii());
+        }
+        assert!(!t.six_allowed(&t.regd_of(None), &c));
     }
 }

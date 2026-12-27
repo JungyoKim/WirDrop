@@ -82,6 +82,9 @@ pub struct Config {
     pub usb_tx_agg: rtl8922a::TxAgg,
     /// RTL8912AU: 이 채널의 묶음으로도 빠르게 오갈 수 있게 켤 때 준비합니다 ([Radio::tune]).
     pub far: Option<u8>,
+    /// RTL8912AU: 빠르게 오갈 6 GHz 주 채널과 폭(MHz). 번호는 5 GHz 채널과 겹치지 않아야 합니다.
+    /// country에서 기기끼리 쓸 수 없는 채널이면 준비하지 않습니다.
+    pub six_ghz: Option<(u8, u16)>,
 }
 
 impl Default for Config {
@@ -100,6 +103,7 @@ impl Default for Config {
             country: None,
             usb_tx_agg: rtl8922a::TxAgg::new(16, 20 << 10),
             far: None,
+            six_ghz: None,
         }
     }
 }
@@ -264,6 +268,9 @@ pub struct Radio {
     /// 실패하면 None: 어느 쪽도 아닙니다.
     hop: Option<rtl8922a::Hop>,
     away: Mutex<Option<bool>>,
+    /// 6 GHz로 옮기는 데 필요한 값 ([Config::six_ghz])과, 지금 거기 있는지 (옮기다 실패했으면 None).
+    six: Option<rtl8922a::Hop>,
+    on_six: Mutex<Option<bool>>,
 }
 
 /// RTL8922A가 MACID를 주는 상대 수 (MACID 1..=PEER_SLOTS).
@@ -323,6 +330,8 @@ impl Radio {
             cfg,
             peers: Mutex::default(),
             hop: None,
+            six: None,
+            on_six: Mutex::new(Some(false)),
             away: Mutex::new(Some(false)),
         };
         radio.configure_rtw88()?;
@@ -382,12 +391,37 @@ impl Radio {
                 }
             }
         });
+        let six = cfg.six_ghz.and_then(|(primary, mhz)| {
+            let t = Instant::now();
+            let far = rtl8922a::Chan::six(primary, rtw89_bw(mhz));
+            if !chip.six_allowed(&far) {
+                tracing::info!("no 6 GHz here: the rules of this country don't let devices use channel {primary}");
+                return None;
+            }
+            match chip.prepare_hop(&chan, &far) {
+                Ok((hop, _)) => {
+                    let (back, out) = hop.writes();
+                    tracing::info!(
+                        "ready to hop to 6 GHz channel {primary}, {mhz} MHz ({out} writes there, {back} back) after {} ms{}",
+                        t.elapsed().as_millis(),
+                        chip.txpwr_summary(&far).map(|s| format!(" | tx power {s}")).unwrap_or_default()
+                    );
+                    Some(hop)
+                }
+                Err(e) => {
+                    tracing::warn!("no hopping to 6 GHz channel {primary}: {e}");
+                    None
+                }
+            }
+        });
         Ok(Radio {
             chip: Chip::Rtw89(Box::new(chip)),
             cfg,
             peers: Mutex::default(),
             hop,
             away: Mutex::new(Some(false)),
+            six,
+            on_six: Mutex::new(Some(false)),
         })
     }
 
@@ -473,6 +507,11 @@ impl Radio {
         Channel::new(self.cfg.channel, self.cfg.bw_mhz).bw
     }
 
+    /// [Config::six_ghz]로 옮길 수 있으면 그 주 채널.
+    pub fn six_primary(&self) -> Option<u8> {
+        self.six.as_ref().map(|h| h.far.primary)
+    }
+
     /// [Config::far]의 묶음으로도 옮길 수 있는지.
     pub fn can_hop(&self) -> bool {
         self.hop.is_some()
@@ -485,7 +524,35 @@ impl Radio {
     /// 주 채널 primary로 옮깁니다 (AWDL 상대의 슬롯을 따라갈 때). 처음 채널과 같은 묶음(중심과 폭) 안이면
     /// 레지스터 몇 개만 바뀌고, [Config::far]의 묶음이면 몇 ms가 걸립니다 ([rtl8922a::Hop]). 그 밖의
     /// 채널은 거절합니다. 묶음을 옮겼으면 true.
+    ///
+    /// [Config::six_ghz]의 주 채널 번호면 6 GHz로 갑니다. 처음 묶음에서만 오가므로, 36~48번에 있었으면
+    /// 처음 묶음을 거칩니다.
     pub fn tune(&self, primary: u8) -> io::Result<bool> {
+        if let (Some(hop), Chip::Rtw89(c)) = (&self.six, &self.chip) {
+            let mut on_six = self.on_six.lock().unwrap();
+            if primary == hop.far.primary {
+                if *on_six == Some(true) {
+                    return Ok(false);
+                }
+                if *on_six == Some(false) && *self.away.lock().unwrap() != Some(false) {
+                    self.tune_5ghz(self.cfg.channel)?;
+                }
+                *on_six = None;
+                c.hop(hop, &hop.far)?;
+                *on_six = Some(true);
+                return Ok(true);
+            }
+            if *on_six != Some(false) {
+                *on_six = None;
+                c.hop(hop, &hop.home)?;
+                *on_six = Some(false);
+                return self.tune_5ghz(primary).map(|_| true);
+            }
+        }
+        self.tune_5ghz(primary)
+    }
+
+    fn tune_5ghz(&self, primary: u8) -> io::Result<bool> {
         let outside = || {
             err(format!(
                 "channel {primary} is outside channel {}'s {} MHz",

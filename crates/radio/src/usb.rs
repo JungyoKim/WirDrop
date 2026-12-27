@@ -298,6 +298,20 @@ impl Usb {
         self.control_at(WRITE, addr, &mut b[..len])
     }
 
+    /// 이어진 레지스터 여럿을 전송 하나로 읽습니다 (rtw89 칩). 전송 하나에 약 50 us가 걸리고 길이와는
+    /// 거의 무관합니다.
+    pub fn read_block(&self, addr: u32, buf: &mut [u8]) -> io::Result<()> {
+        let _g = self.ctrl.lock().unwrap();
+        self.control_at(READ, addr, buf)
+    }
+
+    /// 이어진 레지스터 여럿을 전송 하나로 씁니다 (rtw89 칩).
+    pub fn write_block(&self, addr: u32, data: &[u8]) -> io::Result<()> {
+        let _g = self.ctrl.lock().unwrap();
+        // WinUSB는 쓰기에도 바꿀 수 있는 버퍼를 받습니다.
+        self.control_at(WRITE, addr, &mut data.to_vec())
+    }
+
     /// 벌크 OUT 전송 한 번 (막힘).
     pub fn bulk_write(&self, ep: u8, data: &[u8]) -> io::Result<()> {
         let mut done = 0u32;

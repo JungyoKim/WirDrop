@@ -96,6 +96,8 @@ pub struct Settings {
     pub model: Option<String>,
     /// 아일랜드가 나오는 자리: wirdrop_island::Position 키 ("top", "bottom-right", ...).
     pub island_at: String,
+    /// 큰 파일을 받을 때 6 GHz로 옮겨도 됩니다. 메뉴에는 없습니다: 6 GHz에서 말썽이면 이 파일에서 끕니다.
+    pub six_ghz: bool,
 }
 
 impl Default for Settings {
@@ -110,6 +112,7 @@ impl Default for Settings {
             recent: Vec::new(),
             model: None,
             island_at: "top".into(),
+            six_ghz: true,
         }
     }
 }
@@ -230,5 +233,11 @@ mod tests {
         assert_eq!(rules(&s), [Rule::Default, Rule::Block, Rule::Default]);
         s.set_rule("apple:1", Rule::Accept);
         assert_eq!(s.people[2].rule, Rule::Accept);
+    }
+
+    #[test]
+    fn six_ghz_is_on_unless_the_file_says_no() {
+        assert!(Settings::parse(r#"{"island_at":"top"}"#).six_ghz);
+        assert!(!Settings::parse(r#"{"six_ghz":false}"#).six_ghz);
     }
 }
