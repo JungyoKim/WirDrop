@@ -44,6 +44,9 @@ impl FirewallRules {
                             &format!("program={}", exe.display()),
                             &format!("protocol={proto}"),
                             &format!("localport={port}"),
+                            // awdl0의 상대는 늘 링크 로컬 IPv6 주소로 옵니다. mDNS 소켓은 모든
+                            // 인터페이스에 열리므로, 이것이 없으면 공유기 너머의 IPv6도 5353에 닿습니다.
+                            "remoteip=fe80::/10",
                             "profile=any",
                         ])
                         .map(|()| name)
