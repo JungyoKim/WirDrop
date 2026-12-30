@@ -135,8 +135,10 @@ it kept off AirDrop for that time. The same video still reached the PC at 37 MB/
 
 - Two adapter models (BE6500UA and T3U Nano), on 5 GHz channel 149, and on 153, 157 or 161 with
   an iPhone during a transfer. The BE6500UA also uses 36, 40, 44 and 48 then. In countries on
-  channel 44, on that, and on 36, 40 or 48. That has been tried only without an iPhone so far. 6 GHz
-  has been tried only with an iPhone 17 Pro in Korea.
+  channel 44, on that, and on 36, 40 or 48. A user in Japan has tried 44 with the T3U Nano, an
+  iPhone and a Mac nearby. The T3U Nano sends at lower power there than on 149, and how far that
+  reaches hasn't been measured. The BE6500UA has been on 44 only without an iPhone so far. 6 GHz has
+  been tried only with an iPhone 17 Pro in Korea.
 - The iPhone has to be in the same room, more or less. In the next room it heard the PC too weakly,
   took it for gone after 12 seconds and ended the transfer, all five times we tried 1.26 GB.
 - Speed depends on how long the iPhone stays on those channels, which the iPhone decides. An

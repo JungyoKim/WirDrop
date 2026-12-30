@@ -5,6 +5,7 @@
 use owly_awdl::channel::{Encoding, SLOTS};
 use owly_awdl::election::Election;
 use owly_awdl::frame::{self, subtype};
+use owly_awdl::rate::TxRate;
 use owly_awdl::sync::{SLOT_US, UNICAST_GUARD_US};
 use owly_awdl::tlv::{self, HtCapabilities, Own};
 use owly_awdl::{
@@ -771,7 +772,13 @@ fn packets_for_a_peer_that_went_are_dropped_with_it() {
 #[test]
 fn multicast_goes_in_slots_0_and_10_or_any_slot_on_a_fixed_radio() {
     for (presence, slots) in [(Presence::Share, &[0usize, 10][..]), (Presence::Fixed, &[])] {
-        let mut n = node(6, presence);
+        let radio = RadioConstraints {
+            channel: Channel(6),
+            presence,
+        };
+        let mut config = Config::new(US, "owly", radio);
+        config.rate = TxRate::Legacy(108);
+        let mut n = Node::new(config, START);
         let mut t = START;
         let group = MacAddr([0x33, 0x33, 0, 0, 0, 0xfb]);
         let mut sent = Vec::new();
@@ -784,6 +791,7 @@ fn multicast_goes_in_slots_0_and_10_or_any_slot_on_a_fixed_radio() {
             while t < end {
                 for f in transmits(&tick(&mut n, t)) {
                     if f.to == group {
+                        assert_eq!(f.rate, TxRate::BASIC, "every peer has to receive it");
                         sent.push(n.clock().slot(t));
                     }
                 }

@@ -20,7 +20,8 @@
 //!                                   2357:012e TP-Link Archer T3U Nano)
 //!     USBFWD_COUNTRY=KR             RTL8912AU 송신 출력 한도의 나라 (ISO 3166 두 글자)
 //!     USBFWD_RETRY_LIMIT            유니캐스트 프레임의 하드웨어 재전송 횟수 (기본 8, RTL8912AU 32)
-//!     USBFWD_TX_POWER               모든 속도에 쓰는 고정 TXAGC 지수
+//!     USBFWD_TX_POWER               RTL8822B: 모든 속도에 쓰는 고정 TXAGC 지수 (기본 52, 36~64번
+//!                                   채널 40: default_tx_power 참고)
 //!     USBFWD_DATA_VHT=nss/mcs[/sgi[/ldpc]]  채널 전체 폭을 쓰는 이 VHT 속도로 유니캐스트 데이터
 //!     USBFWD_FAR_VHT=...            USBFWD_FAR_RSSI보다 약하게 들리는 상대에게 쓰는 속도
 //!                                   (rtw88의 0-100 척도, 기본 50: -50 dBm); 기본 2/5
@@ -84,6 +85,15 @@ fn env_num<T: std::str::FromStr>(k: &str) -> Option<T> {
             v.parse().ok()
         }
     })
+}
+
+/// RTL8822B의 송신 출력 지수. 모든 속도에 이 값 하나를 쓰므로 가장 빠른 64-QAM이 견디는 값이어야 합니다.
+/// 52는 149에서 iPhone과 재며 골랐습니다 (63은 링크가 끊깁니다). 36~64번에서는 공장 보정이 이 값을 더
+/// 올리기도 합니다(이슈 2의 T3U Nano는 경로마다 +4, +2). 그 어댑터로 44에서 Mac에 보내 보니 52는 네 번
+/// 모두 멈췄고, 50은 두 번에 한 번, 24~48은 한 번도 멈추지 않았으며 24~44는 속도도 비슷했습니다. 40은
+/// 그 어댑터 하나에서 여유를 둔 값이고, 먼 거리에서는 재지 않았습니다.
+fn default_tx_power(channel: u8) -> u8 {
+    if channel < 100 { 40 } else { 52 }
 }
 
 #[derive(Clone, Copy)]
@@ -1974,7 +1984,7 @@ fn run() -> io::Result<()> {
         channel,
         bw_mhz: bw,
         mac: ours,
-        tx_power: env_num("USBFWD_TX_POWER"),
+        tx_power: Some(env_num("USBFWD_TX_POWER").unwrap_or_else(|| default_tx_power(channel))),
         // RTL8912AU: 32. AWDL 상대는 슬롯 사이에 수십 ms씩 채널을 비우는데, 그때 칩에 쌓인
         // 프레임이 8번 재전송을 금방 다 쓰고 버려져 TCP가 속도를 반으로 줄였습니다 (1.26 GB를
         // iPhone에 보내며 빠른 재전송 70여 번, 23.2 MB/s). 32번이면 백오프가 길어져 상대가 돌아올

@@ -109,7 +109,8 @@ pub struct Config {
     /// The host name for the ARPA TLV.
     pub name: String,
     pub radio: RadioConstraints,
-    /// The data rate towards peers that receive it (see [`TxRate::for_peer`]).
+    /// The data rate towards peers that receive it (see [`TxRate::for_peer`]). Multicast goes at
+    /// [`TxRate::BASIC`].
     pub rate: TxRate,
     /// Send unicast data once, without waiting for an ACK. On by default
     /// for [`Presence::Fixed`], as legacy sent on every fixed radio (patch
@@ -1397,7 +1398,10 @@ impl Node {
                 frame: Frame {
                     bytes,
                     to: q.packet.dst,
-                    rate: self.cfg.rate.for_peer(None),
+                    // Not the data rate: nobody acknowledges a group frame or asks for it again, and
+                    // a peer in the same room missed 39 of 40 mDNS packets at 54 Mbit/s (WirDrop
+                    // issue 2).
+                    rate: TxRate::BASIC,
                     no_ack: false,
                 },
             });
