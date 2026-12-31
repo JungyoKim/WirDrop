@@ -7,6 +7,7 @@ use std::time::Instant;
 use crate::chip::err;
 use crate::generated::regs::*;
 use crate::rtl8822b::phy::{Bw, Channel};
+use crate::rtl8822b::txpwr::TxPower;
 use crate::rtl8822b::{RX_DESC_SIZE, Rtl8822b, TX_DESC_SIZE, checksum};
 use crate::rtl8922a::{self, HwRate, Rtl8922a, rx as rx89};
 use crate::usb::{Reader, Usb, UsbId};
@@ -66,8 +67,8 @@ pub struct Config {
     /// 우리 주소: 여기로 온 프레임에 하드웨어가 ACK와 Block Ack을 보냅니다.
     pub mac: [u8; 6],
     pub bssid: [u8; 6],
-    /// RTL8822B: 모든 속도에 쓰는 고정 TXAGC 지수 (0-63), 아니면 PHY 표의 기본값.
-    pub tx_power: Option<u8>,
+    /// RTL8822B: 송신 출력 (TXAGC 지수), 아니면 PHY 표의 기본값.
+    pub tx_power: Option<TxPower>,
     /// 유니캐스트 프레임의 하드웨어 재전송 횟수.
     pub retry_limit: u8,
     pub igi: Option<u8>,
@@ -76,7 +77,7 @@ pub struct Config {
     pub ampdu_max: u8,
     /// 우리가 보내는 A-MPDU의 최소 MPDU 시작 간격 (802.11 코드: 6 = 8 us, Apple 기기가 알리는 값).
     pub ampdu_density: u8,
-    /// RTL8912AU: 송신 출력 한도를 정할 나라 (ISO 3166 두 글자). 없으면 세계 공통 한도.
+    /// 송신 출력 한도를 정할 나라 (ISO 3166 두 글자). 없으면 세계 공통 한도.
     pub country: Option<[u8; 2]>,
     /// RTL8912AU: USB 전송 하나에 담는 프레임 한도 ([rtl8922a::Rtl8922a::send_many]).
     pub usb_tx_agg: rtl8922a::TxAgg,
@@ -446,7 +447,17 @@ impl Radio {
         let ch = Channel::new(cfg.channel, cfg.bw_mhz);
         c.set_channel(ch)?;
         if let Some(p) = cfg.tx_power {
-            c.set_tx_power(p, ch.center)?;
+            c.set_tx_power(p, cfg.country, ch.center)?;
+            // 두 경로의 지수: 24 Mbps, VHT 1/1, 2/1, 2/7 (4-11 OFDM, 44부터 VHT).
+            let index = |rate| [0, 1].map(|path| c.efuse.tx_power(p, cfg.country, path, ch.center, rate));
+            tracing::info!(
+                "TX power index: 24 Mbps {:?}, VHT 1/1 {:?}, 2/1 {:?}, 2/7 {:?} (149 calibration {:+?})",
+                index(8),
+                index(VHT_BASE + 1),
+                index(VHT_BASE + 11),
+                index(VHT_BASE + 17),
+                [0, 1].map(|path| c.efuse.tx_power_shift(path, ch.center))
+            );
         }
         c.iqk()?;
         if let Some(igi) = cfg.igi {
@@ -460,6 +471,15 @@ impl Radio {
             c.igi()?
         );
         Ok(())
+    }
+
+    /// VHT nss/mcs가 [TUNED](crate::rtl8822b::txpwr::TUNED)로 보낼 때보다 몇 dB 약하게 나가는지. RTL8912AU는 0.
+    pub fn weaker_db(&self, nss: u8, mcs: u8) -> f32 {
+        let (Chip::Rtw88(c), Some(p)) = (&self.chip, self.cfg.tx_power) else {
+            return 0.0;
+        };
+        let center = Channel::new(self.cfg.channel, self.cfg.bw_mhz).center;
+        c.efuse.weaker_db(p, self.cfg.country, center, VHT_BASE + 10 * (nss - 1) + mcs)
     }
 
     /// RTL8822B 드라이버 (동적 이득, 카운터처럼 그 칩에만 있는 것).

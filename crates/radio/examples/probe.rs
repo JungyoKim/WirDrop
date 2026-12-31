@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use wirdrop_radio::radio::{AWDL_BSSID, mac_str};
+use wirdrop_radio::rtl8822b::txpwr::TxPower;
 use wirdrop_radio::{Config, Radio, Usb, UsbId};
 
 fn main() -> std::io::Result<()> {
@@ -17,7 +18,7 @@ fn main() -> std::io::Result<()> {
     };
     let mut cfg = Config {
         usb,
-        tx_power: Some(52),
+        tx_power: Some(TxPower { index: 52, slow: None }),
         ..Config::default()
     };
     if let Some(m) = args.get(2) {

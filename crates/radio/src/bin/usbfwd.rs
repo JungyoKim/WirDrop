@@ -18,14 +18,14 @@
 //!
 //!     USBFWD_VID / USBFWD_PID       어댑터 (기본: 꽂혀 있는 것, RTL8912AU 0bda:8912가 먼저, 아니면
 //!                                   2357:012e TP-Link Archer T3U Nano)
-//!     USBFWD_COUNTRY=KR             RTL8912AU 송신 출력 한도의 나라 (ISO 3166 두 글자)
+//!     USBFWD_COUNTRY=KR             송신 출력 한도의 나라 (ISO 3166 두 글자)
 //!     USBFWD_RETRY_LIMIT            유니캐스트 프레임의 하드웨어 재전송 횟수 (기본 8, RTL8912AU 32)
-//!     USBFWD_TX_POWER               RTL8822B: 모든 속도에 쓰는 고정 TXAGC 지수 (기본 52, 36~64번
-//!                                   채널 40: default_tx_power 참고)
+//!     USBFWD_TX_POWER               RTL8822B: 모든 속도에 쓰는 고정 TXAGC 지수 (기본은 채널과 속도에
+//!                                   따라: default_tx_power 참고)
 //!     USBFWD_DATA_VHT=nss/mcs[/sgi[/ldpc]]  채널 전체 폭을 쓰는 이 VHT 속도로 유니캐스트 데이터
 //!     USBFWD_FAR_VHT=...            USBFWD_FAR_RSSI보다 약하게 들리는 상대에게 쓰는 속도
 //!                                   (rtw88의 0-100 척도, 기본 50: -50 dBm); 기본 2/5
-//!                                   (더 약한 상대는 더 느린 속도: WEAKER 참고)
+//!                                   (더 약한 상대는 더 느린 속도: rate_steps 참고)
 //!     USBFWD_ACK_VHT=...            순수 TCP ACK의 속도 (기본: 데이터 속도)
 //!     USBFWD_DATA_HE=nss/mcs        RTL8912AU: 신호가 센 상대에게 유니캐스트 데이터를 이 HE(Wi-Fi 6)
 //!                                   속도로 (MCS 0-11, 0.8 us 보호 구간, LDPC; 기본 2/11, 0 = 끔).
@@ -67,6 +67,7 @@ use std::time::{Duration, Instant};
 
 use wirdrop_radio::dm::{Dm, rssi_of};
 use wirdrop_radio::radio::{AWDL_BSSID, C2h, RATE_CODES, mac_str, rate_name, rate_streams};
+use wirdrop_radio::rtl8822b::txpwr::{self, TxPower};
 use wirdrop_radio::rtl8822b::{RXERR_MAC_DROP, RXERR_VHT_OK};
 use wirdrop_radio::{Config, Radio, RxFrame, TxFrame, TxRate, Usb, UsbId, rtl8922a};
 
@@ -87,13 +88,24 @@ fn env_num<T: std::str::FromStr>(k: &str) -> Option<T> {
     })
 }
 
-/// RTL8822B의 송신 출력 지수. 모든 속도에 이 값 하나를 쓰므로 가장 빠른 64-QAM이 견디는 값이어야 합니다.
-/// 52는 149에서 iPhone과 재며 골랐습니다 (63은 링크가 끊깁니다). 36~64번에서는 공장 보정이 이 값을 더
-/// 올리기도 합니다(이슈 2의 T3U Nano는 경로마다 +4, +2). 그 어댑터로 44에서 Mac에 보내 보니 52는 네 번
-/// 모두 멈췄고, 50은 두 번에 한 번, 24~48은 한 번도 멈추지 않았으며 24~44는 속도도 비슷했습니다. 40은
-/// 그 어댑터 하나에서 여유를 둔 값이고, 먼 거리에서는 재지 않았습니다.
-fn default_tx_power(channel: u8) -> u8 {
-    if channel < 100 { 40 } else { 52 }
+/// RTL8822B의 송신 출력 지수. 가장 빠른 64-QAM이 견디는 값이어야 합니다. 149에서는 iPhone과 재며 고른
+/// 52를 모든 속도에 씁니다 (63은 링크가 끊깁니다). 36~64번에서는 공장 보정이 이 값을 더 올리기도
+/// 합니다(이슈 2의 T3U Nano는 경로마다 +4, +2). 그 어댑터로 44에서 Mac에 보내 보니 52는 네 번 모두
+/// 멈췄고, 50은 두 번에 한 번, 24~48은 한 번도 멈추지 않았으며 24~44는 속도도 비슷했습니다. 그래서
+/// 40인데, 욕실에 둔 iPhone에는 약했습니다(-69 dBm에서 시작해 10 MB쯤에서 멈춤). 느린 속도는 그 나라의
+/// 한도까지, 149에서 쓰던 값을 넘지 않게 올립니다 ([Efuse::tx_power](wirdrop_radio::rtl8822b::Efuse)).
+fn default_tx_power(channel: u8) -> TxPower {
+    if channel < 100 {
+        TxPower {
+            index: 40,
+            slow: Some(txpwr::TUNED),
+        }
+    } else {
+        TxPower {
+            index: txpwr::TUNED,
+            slow: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -131,6 +143,23 @@ impl Vht {
 /// 이 값들은 Apple 기기가 그 신호에서 우리에게 보내는 속도를 따릅니다 (-60 ~ -70 dBm 근처에서 2SS
 /// MCS1-3).
 const WEAKER: [(f32, Vht); 3] = [(40.0, Vht::new(2, 3)), (32.0, Vht::new(2, 1)), (26.0, Vht::new(1, 1))];
+
+/// 약한 상대에게 쓰는 속도의 단계들: 신호가 문턱보다 약하면 그 속도. 문턱은 149의 출력에서 정했으므로,
+/// 어떤 속도를 그보다 약하게 보내면(weaker_db) 상대에게는 그만큼 먼저 닿지 않게 되고, 그 다음 단계로
+/// 그만큼 일찍 내려갑니다. 그때는 가장 느린 단계도 하나 더 둡니다. data는 가까운 상대에게 쓰는 속도.
+fn rate_steps(first: (f32, Vht), data: Vht, weaker_db: impl Fn(Vht) -> f32) -> Vec<(f32, Vht)> {
+    let mut steps = vec![first];
+    steps.extend(WEAKER);
+    if weaker_db(data) > 0.0 {
+        steps.push((20.0, Vht::new(1, 0)));
+    }
+    let mut faster = data;
+    for (below, rate) in &mut steps {
+        *below += weaker_db(faster);
+        faster = *rate;
+    }
+    steps
+}
 
 /// 상대 하나에게 이 속도(nss, mcs)로 보내려던 프레임들.
 type PeerRate = ([u8; 6], (u8, u8));
@@ -431,10 +460,9 @@ struct Relay {
     tx_ba: bool,
     /// 순수 TCP ACK를 음성 큐로 (USBFWD_ACK_VO).
     ack_vo: bool,
-    /// far_rssi보다 약하게 들리는 상대의 데이터 속도 (WEAKER도 참고), 그리고 상대마다 프레임이
-    /// 마지막으로 간 단계 (바뀌면 로그에 남김).
-    far_vht: Vht,
-    far_rssi: f32,
+    /// 약하게 들리는 상대의 데이터 속도 ([rate_steps]), 그리고 상대마다 프레임이 마지막으로 간 단계
+    /// (바뀌면 로그에 남김).
+    rate_steps: Vec<(f32, Vht)>,
     rate_step: Mutex<HashMap<PeerRate, usize>>,
     ba: Mutex<BaTable>,
     reorder_ms: u64,
@@ -645,8 +673,7 @@ impl Relay {
             stats: Stats::default(),
             tx_ba: false,
             ack_vo: false,
-            far_vht: Vht::new(2, 5),
-            far_rssi: 50.0,
+            rate_steps: rate_steps((50.0, Vht::new(2, 5)), Vht::new(2, 7), |_| 0.0),
             rate_step: Mutex::new(HashMap::new()),
             ba: Mutex::new(BaTable::default()),
             reorder_ms: 80,
@@ -698,12 +725,13 @@ impl Relay {
             return v;
         };
         // 신호가 그 아래인 단계 가운데 가장 느린 것 (v보다 느리면). 단계 0은 v 자체.
-        let (step, rate) = std::iter::once((self.far_rssi, self.far_vht))
-            .chain(WEAKER)
+        let (step, rate) = self
+            .rate_steps
+            .iter()
             .enumerate()
             .filter(|(_, (below, r))| rssi < *below && r.speed() < v.speed())
             .min_by_key(|(_, (_, r))| r.speed())
-            .map_or((0, v), |(i, (_, r))| (i + 1, r));
+            .map_or((0, v), |(i, (_, r))| (i + 1, *r));
         let Ok(peer) = <[u8; 6]>::try_from(dst) else { return rate };
         if self.step_changed(peer, v, step) {
             log!("{} heard at RSSI {rssi:.0}: data at {}", mac_str(dst), rate.name());
@@ -1984,7 +2012,7 @@ fn run() -> io::Result<()> {
         channel,
         bw_mhz: bw,
         mac: ours,
-        tx_power: Some(env_num("USBFWD_TX_POWER").unwrap_or_else(|| default_tx_power(channel))),
+        tx_power: Some(env_num("USBFWD_TX_POWER").map_or_else(|| default_tx_power(channel), |index| TxPower { index, slow: None })),
         // RTL8912AU: 32. AWDL 상대는 슬롯 사이에 수십 ms씩 채널을 비우는데, 그때 칩에 쌓인
         // 프레임이 8번 재전송을 금방 다 쓰고 버려져 TCP가 속도를 반으로 줄였습니다 (1.26 GB를
         // iPhone에 보내며 빠른 재전송 70여 번, 23.2 MB/s). 32번이면 백오프가 길어져 상대가 돌아올
@@ -2005,8 +2033,11 @@ fn run() -> io::Result<()> {
         peer: Mutex::new(Some(peer_addr)),
         tx_ba,
         ack_vo,
-        far_vht,
-        far_rssi: env_num::<f32>("USBFWD_FAR_RSSI").unwrap_or(50.0),
+        rate_steps: rate_steps(
+            (env_num::<f32>("USBFWD_FAR_RSSI").unwrap_or(50.0), far_vht),
+            vht.unwrap_or(Vht::new(2, 7)),
+            |v| radio.weaker_db(v.nss, v.mcs),
+        ),
         reorder_ms,
         bfee,
         sw_bar: env_num::<u32>("USBFWD_SW_BAR").unwrap_or(1) != 0,
@@ -2139,7 +2170,7 @@ fn watchdog(radio: &Radio, relay: &Relay) {
     let mut dm = Dm::default();
     dm.edcca = env_num::<u32>("USBFWD_EDCCA").unwrap_or(0) != 0;
     dm.pwr_track = env_num::<u32>("USBFWD_PWRTRACK").unwrap_or(0) != 0;
-    let tx_power = radio.cfg.tx_power.unwrap_or(0x3f);
+    let tx_power = radio.cfg.tx_power.map_or(0x3f, |p| p.slow.unwrap_or(p.index));
     let mut runs = 0u32;
     let mut logged_igi = 0u8;
     while !relay.stop.load(Relaxed) {
@@ -2727,6 +2758,20 @@ mod tests {
         let said = (0..10).filter(|i| relay.step_changed(PHONE, if i % 2 == 0 { data } else { ack }, usize::from(i % 2 == 0)));
         assert_eq!(said.count(), 1);
         assert!(relay.step_changed(PHONE, data, 0), "back to the usual rate");
+    }
+
+    #[test]
+    fn rates_step_down_earlier_when_we_send_weaker() {
+        let first = (50.0, Vht::new(2, 5));
+        let steps = |weaker: fn(Vht) -> f32| {
+            let steps = rate_steps(first, Vht::new(2, 7), weaker);
+            steps.iter().map(|(below, v)| (*below, v.nss, v.mcs)).collect::<Vec<_>>()
+        };
+        let usual = [(50.0, 2, 5), (40.0, 2, 3), (32.0, 2, 1), (26.0, 1, 1)];
+        assert_eq!(steps(|_| 0.0), usual, "149 and the RTL8912AU");
+        // 이슈 2의 어댑터가 44에서: 2스트림은 6 dB, 1스트림은 3 dB 약합니다.
+        let weaker = steps(|v| if v.nss == 2 { 6.0 } else { 3.0 });
+        assert_eq!(weaker, [(56.0, 2, 5), (46.0, 2, 3), (38.0, 2, 1), (32.0, 1, 1), (23.0, 1, 0)]);
     }
 
     fn numbered(sn: u16) -> [u8; 2] {

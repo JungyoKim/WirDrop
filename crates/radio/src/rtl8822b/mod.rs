@@ -9,6 +9,7 @@ use crate::generated::regs::*;
 use crate::usb::Usb;
 
 pub mod phy;
+pub mod txpwr;
 
 /// 8822B의 rtw88 tx_pkt_desc_sz.
 pub const TX_DESC_SIZE: usize = 48;
