@@ -65,7 +65,7 @@ iPhone이 이 PC로 공유하면 화면 가장자리에서 카드가 흘러나�
 
 ## 필요한 것
 
-- Bluetooth가 있는 Windows 11 PC (64비트)
+- Bluetooth가 있는 Windows 11 PC (64비트 Intel 또는 AMD)
 - USB 무선 랜카드: **ipTIME BE6500UA** 또는 **TP-Link Archer T3U Nano**. 꽂혀 있는 동안
   WirDrop의 AirDrop 전용 무선이 되므로, 인터넷은 평소 쓰던 Wi-Fi로 그대로 합니다. 랜카드 자체
   드라이버는 설치하지 않아도 됩니다.
@@ -83,8 +83,8 @@ iPhone이 이 PC로 공유하면 화면 가장자리에서 카드가 흘러나�
 화면 문구는 Windows 표시 언어를 따릅니다: 한국어, 영어, 일본어, 중국어(간체, 번체), 독일어,
 프랑스어, 스페인어가 있습니다.
 
-업데이트는 보내거나 받는 중이 아닐 때 알아서 설치됩니다. 트레이 메뉴에 지금 버전이 뜨고, 새 버전을
-들이는 중에는 그 말이 뜹니다.
+업데이트는 보내거나 받는 중이 아닐 때 알아서 설치됩니다. 트레이 메뉴에 지금 버전이 보이고, 새 버전이
+기다리고 있거나 설치되는 중이면 그것도 보입니다.
 
 <details>
 <summary><b>왜 USB 어댑터가 필요한가요?</b></summary>
@@ -98,10 +98,12 @@ AirDrop은 Apple 고유의 Wi-Fi 링크인 AWDL로 동작하는데, Windows의 W
 <details>
 <summary><b>얼마나 빠른가요?</b></summary>
 
-BE6500UA는 가까이 있는 iPhone 17 Pro에서 1.26 GB 영상을 6 GHz로 약 10초(120 MB/s)에 받습니다.
-6 GHz를 쓸 수 없는 곳에서는 약 20초(64 MB/s)입니다. 보내는 데는 약 17초(75 MB/s)가 걸립니다.
-T3U Nano로는 80 MB 영상이 양방향 모두 약 3초(22~26 MB/s)입니다.
-[동작 원리](../docs/ko/how-it-works.md#속도)를 보세요.
+BE6500UA는 가까이 있는 iPhone 17 Pro에서 1.26 GB 영상을 6 GHz로 받을 때 조건이 가장 좋으면 약
+10초(120 MB/s)가 걸립니다. 6 GHz를 쓸 수 없는 곳에서는 약 20초(64 MB/s)입니다. 보내는 데는 약
+17초(75 MB/s)가 걸립니다. T3U Nano로는 80 MB 영상이 양방향 모두 약 3초(22~26 MB/s)입니다.
+
+AirDrop이 채널 149를 쓰는 한국에서 잰 값입니다. iPhone은 같은 방에 두세요. 옆방에서는 큰 파일이
+중간에 끊겼습니다. [동작 원리](../docs/ko/how-it-works.md#속도)를 보세요.
 </details>
 
 <details>

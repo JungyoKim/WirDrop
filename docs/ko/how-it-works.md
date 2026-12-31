@@ -11,7 +11,7 @@ Windows의 Wi-Fi 드라이버는 AWDL을 할 수 없어서 WirDrop은 자체 무
 
 ```mermaid
 flowchart LR
-    phone[iPhone] <-- "AWDL, 5 GHz 채널 149나 44" --> nano["BE6500UA 또는 T3U Nano"]
+    phone[iPhone] <-- "AWDL, 5 GHz 채널 149나 44,<br/>큰 파일은 6 GHz 채널 17" --> nano["BE6500UA 또는 T3U Nano"]
     nano <-- "USB (WinUSB)" --> usbfwd["usbfwd (wirdrop-radio)<br/>RTL8912AU와 RTL8812BU 드라이버: 하드웨어 ACK와<br/>Block Ack, A-MPDU, 수신 재정렬, TCP ACK 조절"]
     usbfwd <-- "루프백 UDP" --> node["owly-awdl<br/>AWDL 노드"]
     node <-- "IPv6" --> awdl0["Wintun 어댑터 awdl0"]
@@ -91,8 +91,13 @@ iPhone 17 Pro와 BE6500UA로 1.26 GB 영상을 주고받았을 때입니다. 양
 | iPhone → PC, 1 m, 149번만 | 19~21초 (60~67 MB/s) |
 | PC → iPhone, 1 m | 15.7~20.5초 (61~80 MB/s, 대개 67~79), iPhone은 1초 안에 수락 |
 
-그동안 WirDrop(usbfwd와 엔진을 합쳐)은 받을 때 CPU 코어 하나의 70~85%, 보낼 때 20~30%를 씁니다.
-작업 관리자에서는 24스레드 CPU의 약 3%와 1%로 보입니다.
+가까이서 6 GHz로 잰 값은 조건이 가장 좋을 때입니다. iPhone이 붙은 Wi-Fi도 149번이었습니다. 그
+Wi-Fi가 161번이면 iPhone이 전송 시간의 일부를 거기에 쓰는데, 이때 시험 버전으로 15~17초(74, 83
+MB/s)가 걸렸습니다. 지금은 WirDrop도 161번으로 따라가지만, 그 속도는 아직 재지 않았습니다.
+
+149번에서 WirDrop(usbfwd와 엔진을 합쳐)은 받을 때 CPU 코어 하나의 70~85%, 보낼 때 20~30%를
+썼습니다. 작업 관리자에서는 24스레드 CPU의 약 3%와 1%로 보입니다. 0.2.12가 50~58 MB/s로 받을 때 잰
+값이고, 더 많이 들어오는 6 GHz에서는 재지 않았습니다.
 
 T3U Nano로 80 MB(79.75 MB) 영상을 주고받았을 때:
 
@@ -120,7 +125,8 @@ Wi-Fi에 붙은 iPhone은 전송 중에도 일부 시간을 그 Wi-Fi의 채널�
 BE6500UA에서는 다른 80 MHz에 있는 36, 40, 44, 48번으로도 따라갑니다. 이때는 옮기는 데 3 ms가
 걸립니다. Wi-Fi가 36번인 iPhone과 1.26 GB 영상을 주고받았더니 받기는 52 MB/s, 보내기는 67 MB/s로,
 Wi-Fi가 153번일 때와 비슷했습니다. 전송하는 동안 2초마다 따라가기를 켜고 꺼 보니, 받기는 켰을 때
-50 MB/s, 껐을 때 38 MB/s였습니다.
+50 MB/s, 껐을 때 38 MB/s였습니다. 이 값들과 아래 100번의 값은 0.3.0으로 쟀고, 그 뒤로 받기는 11~15%
+빨라졌습니다.
 
 레이더를 살펴야 하는 52~144번으로는 따라가지 않습니다. 그 가운데 100번에서 재 보니 따라갈 것도
 없었습니다. Wi-Fi가 36번이나 153번일 때 iPhone이 그 채널에 두던 자리가 100번에서는 비어 있었고,

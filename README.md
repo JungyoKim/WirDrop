@@ -65,7 +65,7 @@ Mac. Optional, and your password is never stored.
 
 ## What you need
 
-- A Windows 11 PC (64-bit) with Bluetooth
+- A Windows 11 PC (64-bit Intel or AMD) with Bluetooth
 - A USB Wi-Fi adapter: an **ipTIME BE6500UA** or a **TP-Link Archer T3U Nano**. It becomes
   WirDrop's AirDrop radio while it's plugged in, so your usual Wi-Fi keeps the internet. You don't
   need the adapter's own driver.
@@ -84,7 +84,7 @@ WirDrop follows the Windows display language: English, Korean, Japanese, Chinese
 Traditional), German, French or Spanish.
 
 Updates install themselves when nothing is being sent or received. The tray menu shows the version
-it's running, and the new one while it installs.
+it's running, and says when a new one is waiting or being installed.
 
 <details>
 <summary><b>Why does it need a USB adapter?</b></summary>
@@ -99,10 +99,12 @@ Windows.
 <details>
 <summary><b>How fast is it?</b></summary>
 
-With an iPhone 17 Pro close by, the BE6500UA receives a 1.26 GB video in about 10 seconds (120 MB/s)
-over 6 GHz, or in about 20 seconds (64 MB/s) where 6 GHz can't be used, and sends it in about 17
-seconds (75 MB/s). The T3U Nano moves an 80 MB video in about 3 seconds either way (22 to 26 MB/s). See
-[How it works](docs/how-it-works.md#speed).
+With an iPhone 17 Pro close by, the BE6500UA receives a 1.26 GB video over 6 GHz in about 10 seconds
+at best (120 MB/s), or in about 20 seconds (64 MB/s) where 6 GHz can't be used, and sends it in about
+17 seconds (75 MB/s). The T3U Nano moves an 80 MB video in about 3 seconds either way (22 to 26 MB/s).
+
+These were measured in Korea, where AirDrop uses channel 149. Keep the iPhone in the same room: from
+the next room, big files broke off. See [How it works](docs/how-it-works.md#speed).
 </details>
 
 <details>

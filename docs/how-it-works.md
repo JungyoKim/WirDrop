@@ -95,8 +95,13 @@ two streams):
 | iPhone → PC, a metre away, on 149 only | 19 to 21 s (60 to 67 MB/s) |
 | PC → iPhone, a metre away | 15.7 to 20.5 s (61 to 80 MB/s, usually 67 to 79); the iPhone accepts within a second |
 
-While it does, WirDrop (usbfwd and the engine together) keeps 70 to 85% of one CPU core busy
-receiving and 20 to 30% sending, which Task Manager shows as about 3% and 1% of a 24-thread CPU.
+The times close by over 6 GHz are the best case: the iPhone's own Wi-Fi network was on 149 too. With
+that network on 161, where the iPhone then spends part of the transfer, a test build took 15 to 17 s
+(74 and 83 MB/s). WirDrop has since learned to go there with it, which hasn't been measured.
+
+On 149, WirDrop (usbfwd and the engine together) kept 70 to 85% of one CPU core busy receiving and
+20 to 30% sending, which Task Manager shows as about 3% and 1% of a 24-thread CPU. That was version
+0.2.12, receiving at 50 to 58 MB/s; it hasn't been measured over 6 GHz, where more arrives.
 
 An 80 MB (79.75 MB) video with the T3U Nano:
 
@@ -125,7 +130,8 @@ iPhone 17 Pro on a network on 153 and the T3U Nano, a 1.26 GB video reached the 
 With the BE6500UA, WirDrop also follows it to 36, 40, 44 and 48, which is another 80 MHz: that hop
 takes 3 ms. With the network on 36, a 1.26 GB video reached the PC at 52 MB/s and the iPhone at
 67 MB/s, about as fast as with the network on 153. In a transfer that switched following on and
-off every two seconds, receiving ran at 50 MB/s with it and 38 MB/s without.
+off every two seconds, receiving ran at 50 MB/s with it and 38 MB/s without. These, and the one on
+100 below, were measured with 0.3.0; receiving has become 11 to 15% faster since.
 
 WirDrop doesn't follow to 52-144, where a device has to watch for radar, and on 100, the one we
 tried, there was nothing to follow. The slots the iPhone gives its network on 36 or 153 were empty:
