@@ -141,6 +141,7 @@ Space로 누르고, Esc로 돌아갑니다. 화면 읽기 프로그램은 UI Aut
 - [모든 화면](../docs/ko/screens.md): WirDrop이 보여 주는 모든 카드와 메뉴
 - [동작 원리](../docs/ko/how-it-works.md): AirDrop 링크, Apple ID 로그인, 속도와 한계
 - [빌드하기](../docs/ko/building.md): 소스에서 빌드, 릴리스, 점검, 라이선스
+- [개인정보처리방침](../docs/ko/privacy.md): PC에 남는 것, 그리고 Apple과 GitHub, 주변 기기가 받는 것
 
 > WirDrop은 Apple과 관계가 없으며 Apple의 승인을 받지 않았습니다. AirDrop은 Apple Inc.의
 > 상표입니다. WirDrop은 실험 단계의 프로젝트이며, iOS와 macOS용 USB 전송 앱인 WireDrop과도 관계가

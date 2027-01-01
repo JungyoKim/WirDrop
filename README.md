@@ -144,6 +144,7 @@ anywhere: look inside, then attach it to an [issue](https://github.com/JungyoKim
 - [All screens](docs/screens.md): every card and menu WirDrop shows
 - [How it works](docs/how-it-works.md): the AirDrop link, Apple ID sign-in, speed and limits
 - [Building WirDrop](docs/building.md): building from source, releases, checks and licenses
+- [Privacy policy](docs/privacy.md): what stays on your PC, and what Apple, GitHub and nearby devices get
 
 > WirDrop is not affiliated with or endorsed by Apple. AirDrop is a trademark of Apple Inc.
 > WirDrop is experimental and unrelated to WireDrop, the iOS and macOS USB transfer app.
